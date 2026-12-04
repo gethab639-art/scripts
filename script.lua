@@ -4,7 +4,7 @@ if game.PlaceId ~= 537413528 then
 end
 
 pcall(setfpscap, 999)
-warn("[BABFT PRO v10.9] запускаюсь...")
+warn("[BABFT PRO v10.10] запускаюсь...")
 
 local Players      = game:GetService("Players")
 local VirtualUser  = game:GetService("VirtualUser")
@@ -205,7 +205,7 @@ end
 
 local Window = Library:CreateWindow({
     Title = "BABFT PRO",
-    Footer = "v10.9 | без ключа",
+    Footer = "v10.10 | без ключа",
     NotifySide = "Right",
     ShowCustomCursor = false,
     Size = UDim2.fromOffset(480, 310),
@@ -488,6 +488,23 @@ local function rescaleBlock(model, newSize, worldCF)
     end)
 end
 
+local function paintBlock(model, color)
+    local tool = getTool("PaintingTool")
+    if not (tool and tool:FindFirstChild("RF")) then return false end
+    local ok = pcall(function()
+        tool.RF:InvokeServer({ { model, color } })
+    end)
+    if not ok then return false end
+    local pp = model:FindFirstChild("PPart")
+    local deadline = os.clock() + 0.4
+    while os.clock() < deadline do
+        local p2 = model:FindFirstChild("PPart")
+        if p2 and p2.Color == color then return true end
+        task.wait(0.04)
+    end
+    return false
+end
+
 local MECH_NAMES = { Hinge=true, Spring=true, Motor=true, Servo=true, ["Motor Servo"]=true, Piston=true, Rod=true, Winch=true, Propeller=true, Turbine=true, Wheel=true, Turret=true }
 local JOINT_CLASSES = { Snap=true, Weld=true, WeldConstraint=true, Motor6D=true }
 local CONSTRAINT_CLASSES = { HingeConstraint=true, SpringConstraint=true, RodConstraint=true, PrismaticConstraint=true, BallSocketConstraint=true, CylindricalConstraint=true }
@@ -632,7 +649,8 @@ local function setBlockProp(model, propName, value)
     local rf = tool:FindFirstChild("SetPropertieRF") or tool:FindFirstChildOfClass("RemoteFunction")
     if not rf then return false end
     if value ~= nil then
-        return pcall(function() rf:InvokeServer(propName, { model }, value) end)
+        local ok = pcall(function() rf:InvokeServer(propName, { model }, value) end)
+        if ok then return true end
     end
     return pcall(function() rf:InvokeServer(propName, { model }) end)
 end
@@ -663,22 +681,24 @@ local function applyBlockProps(model, pr)
     local pp = model:FindFirstChild("PPart")
     if pp then
         if pr.transparency and pr.transparency > 0.01 and math.abs(pp.Transparency - pr.transparency) > 0.01 then
-            if not setBlockProp(model, "Transparency", pr.transparency) then
-                local steps = math.ceil(pr.transparency / 0.25)
-                for _ = 1, steps do
-                    setBlockProp(model, "Transparency")
-                end
+            local steps = math.ceil(pr.transparency / 0.25)
+            for _ = 1, steps do
+                setBlockProp(model, "Transparency")
+                task.wait(0.05)
+            end
+            local p2 = model:FindFirstChild("PPart")
+            if p2 and p2.Transparency > pr.transparency + 0.1 then
+                setBlockProp(model, "Transparency")
             end
         end
         if pr.collide == false and pp.CanCollide ~= false then
-            if not setBlockProp(model, "Collision", false) then
-                setBlockProp(model, "Collision")
-            end
+            setBlockProp(model, "Collision")
         end
         if pr.shadow == false and pp.CastShadow ~= false then
-            setBlockProp(model, "Shadow", false)
-            if pp.CastShadow ~= false then
-                setBlockProp(model, "CastShadow", false)
+            setBlockProp(model, "Shadow")
+            local p3 = model:FindFirstChild("PPart")
+            if p3 and p3.CastShadow ~= false then
+                setBlockProp(model, "CastShadow")
             end
         end
         if pr.density and pr.density > 0 then
@@ -848,6 +868,13 @@ local function buildFromSnapshot(blocks, myZone, theirZone)
             end
             if State.copyProps and b.props then
                 applyBlockProps(model, b.props)
+            end
+            if b.color then
+                local wantCol = Color3.new(b.color[1], b.color[2], b.color[3])
+                local p4 = model:FindFirstChild("PPart")
+                if not p4 or p4.Color ~= wantCol then
+                    paintBlock(model, wantCol)
+                end
             end
         end
         return model
@@ -1575,10 +1602,10 @@ local function removeWater()
 end
 
 local function rejoinServer()
-    setStatus("Перезахожу на сервер...")
+    setStatus("Перезаходжу на сервер...")
     task.wait(0.3)
     if #Players:GetPlayers() <= 1 then
-        player:Kick("Перезахожу...")
+        player:Kick("Перезаходжу...")
         task.wait(1)
         game:GetService("TeleportService"):Teleport(game.PlaceId, player)
     else
@@ -2140,7 +2167,7 @@ task.spawn(function()
             RunsLabel:SetText("Прогонов: " .. tostring(State.runs))
         end)
         if State.autoLeave and getRealGold() >= State.goldTarget then
-            notify("Цель золота достигнута, перезахожу...", 3)
+            notify("Цель золота достигнута, перезаходжу...", 3)
             task.wait(1)
             rejoinServer()
         end
@@ -2171,4 +2198,4 @@ end)
 
 markSeen()
 setStatus("Готово! Включи Авто фарм или выбери игрока на вкладке Копия.")
-notify("BABFT PRO v10.9 загружен", 3)
+notify("BABFT PRO v10.10 загружен", 3)
