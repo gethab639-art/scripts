@@ -130,7 +130,7 @@ local function countBlocksOf(plrName)
     return n
 end
 
--- зона игрока: ищем ребёнка workspace с TeamColor-Value или свойством TeamColor
+-- зона игрока: ищем ребёнка workspace с TeamColor-Value или со свойством TeamColor
 local function zoneObjOf(plrName)
     local plr = Players:FindFirstChild(plrName)
     if not plr then return nil end
@@ -364,7 +364,7 @@ local btnClose = new("TextButton", {
 }, topBar)
 corner(btnClose, 7)
 
--- статусная строка (живёт на вкладке БИЛД, но setStatus общий)
+-- статусная строка (живет на вкладке БИЛД, но setStatus общий)
 local function setStatus(txt, color)
     if State.statusLabel then
         State.statusLabel.Text = txt
@@ -1091,7 +1091,7 @@ local function isSeatController(blk)
     return false
 end
 
--- порты привязок блока: Bind*-дети (ключ из IntValue/DefaultInputKeyCode) + фолбэки
+-- порты привязок блока: Bind*-дети (ключ из IntValue/DefaultInputKeyCode) + фолбеки
 local function getTargetPorts(targetBlock)
     local ports = {}
     local seenP = {}
@@ -1138,7 +1138,7 @@ local function readPropsOf(model)
     return bools, nums
 end
 
--- чтение живых констрейнтов механизмов: пружина, верёвка, бар, сервo, мотор/колёса
+-- чтение живых констрейнтов механизмов: пружина, верёвка, бар, серво, мотор/колёса
 local function readMechData(m, pp, bools, nums)
     pcall(function()
         local bn = m.Name
@@ -1198,13 +1198,33 @@ local function readBuild(plrName)
                 bools, nums = readPropsOf(m)
                 readMechData(m, pp, bools, nums)
             end
-            -- у двухчастных блоков (пружина/верёвка/бар) запоминаем вторую деталь
+            -- у двухчастных блоков (пружина/верёвка/бар) запоминаем вторую деталь:
+            -- 1) прямые BasePart-дети модели, берём САМЫЙ ДАЛЬНИЙ от PPart (это второй конец),
+            -- 2) фоллбек — констрейнт в PPart: Attachment0/1, чей родитель не PPart
             local secCF = nil
             if TWO_PART[m.Name] then
+                local bestD = -1
                 for _, p2 in ipairs(m:GetChildren()) do
                     if p2:IsA("BasePart") and p2 ~= pp then
-                        secCF = p2.CFrame
-                        break
+                        local d = (p2.Position - pp.Position).Magnitude
+                        if d > bestD then
+                            bestD = d
+                            secCF = p2.CFrame
+                        end
+                    end
+                end
+                if not secCF then
+                    for _, c in ipairs(pp:GetChildren()) do
+                        if c:IsA("RopeConstraint") or c:IsA("RodConstraint")
+                            or c:IsA("SpringConstraint") or c:IsA("PrismaticConstraint") then
+                            for _, att in ipairs({ c.Attachment0, c.Attachment1 }) do
+                                if att and att.Parent and att.Parent:IsA("BasePart") and att.Parent ~= pp then
+                                    secCF = att.Parent.CFrame
+                                    break
+                                end
+                            end
+                        end
+                        if secCF then break end
                     end
                 end
             end
@@ -1329,14 +1349,17 @@ local function placeOne(entry, myZone, relOf, owned, useName)
     local placeRF = bt and bt:FindFirstChild("RF")
     if not placeRF then return nil end
     local anchored = entry.anchored
-    -- у двухчастных блоков (пружина/верёвка/бар) 7-й аргумент = CFrame второй части
+    -- у двухчастных блоков (пружина/верёвка/бар) 7-й аргумент = CFrame второй части.
+    -- ВАЖНО: такие блоки ставим строго как в игре (формат Pedrinosop):
+    -- anchored=true и БЕЗ relCF (4-й аргумент nil), иначе сервер игнорирует вторую
+    -- часть и вместо растянутой верёвки ставит блок-заглушку
     local secTarget = nil
     if entry.secCF then
         secTarget = relOf(entry.secCF)
     end
     local ok = pcall(function()
         if secTarget then
-            placeRF:InvokeServer(bName, amt, myZone, rel, anchored, target, secTarget)
+            placeRF:InvokeServer(bName, amt, myZone, nil, true, target, secTarget)
         else
             placeRF:InvokeServer(bName, amt, myZone, rel, anchored, target, false)
         end
@@ -1394,6 +1417,34 @@ local function phasePlace(entries, myZone, theirZone)
     end
 
     return placed, failed
+end
+
+-- двухчастные блоки (пружина/верёвка/бар) ставились anchored=true (иначе сервер
+-- не растягивает их), после стройки возвращаем исходное состояние якоря отвёрткой
+local function fixTwoPartAnchors(entries)
+    local st = getTool("PropertiesTool")
+    local prf = st and st:FindFirstChild("SetPropertieRF")
+    if not prf then return 0 end
+    local n = 0
+    for _, entry in ipairs(entries) do
+        if State.stopBuild then break end
+        local b = entry.placed
+        if b and TWO_PART[entry.name] and b:FindFirstChild("PPart") then
+            local pp = b.PPart
+            if pp.Anchored ~= entry.anchored then
+                pcall(function()
+                    prf:InvokeServer("Anchored", { b }, tostring(entry.anchored))
+                end)
+                task.wait(0.08)
+                if pp.Anchored ~= entry.anchored then
+                    pcall(function() prf:InvokeServer("Anchored", { b }) end)
+                    task.wait(0.08)
+                end
+                if pp.Anchored == entry.anchored then n = n + 1 end
+            end
+        end
+    end
+    return n
 end
 
 local function phaseScale(entries)
@@ -1758,6 +1809,11 @@ local function copyBuild(plrName)
             phasePaint(entries)
             setStatus("Свойства...")
             phaseProps(entries)
+        end
+
+        if not State.stopBuild then
+            setStatus("Якоря верёвок...")
+            fixTwoPartAnchors(entries)
         end
 
         if not State.stopBuild and State.copyMech then
