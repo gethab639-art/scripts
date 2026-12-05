@@ -496,193 +496,30 @@ trackConn(iconBtn.MouseButton1Click:Connect(function()
     win.Visible = not win.Visible
 end))
 
--- ==================== ТУЛБАР ИНСТРУМЕНТОВ (как на тест сервере) ====================
--- на телефоне в рюкзаке видно только 3 иконки — тут все инструменты,
--- страницы переключаются стрелками, тап по иконке = взять инструмент
-local TOOL_ICONS = {
-    BuildingTool = "🔨", Hammer = "🔨", Build = "🔨",
-    ScalingTool = "🔎", Scale = "🔎", ScaleTool = "🔎",
-    PaintingTool = "🎨", Paint = "🎨", PaintTool = "🎨",
-    PropertiesTool = "🪛", Property = "🪛", PropertyTool = "🪛",
-    BindTool = "🔧", Wrench = "🔧",
-    DeleteTool = "🗑", DeletingTool = "🗑", Delete = "🗑",
-    TrowelTool = "🧱", Trowel = "🧱",
-    TapeMeasure = "📏", Roulette = "📏",
-}
-
-local function toolIcon(tool)
-    return TOOL_ICONS[tool.Name] or "🧰"
-end
-
-local toolBar = new("Frame", {
-    Size = UDim2.fromOffset(272, 52),
-    Position = UDim2.new(0.5, -114, 1, -130),
-    BackgroundColor3 = THEME.Bg,
-    BorderSizePixel = 0,
-    Active = true,
-}, gui)
-corner(toolBar, 12)
-gradient(toolBar, THEME.Main, THEME.Bg, 90)
-stroke(toolBar, THEME.Accent, 0.35, 1.5)
-
-local prevBtn = new("TextButton", {
-    Size = UDim2.fromOffset(34, 30),
-    Position = UDim2.new(0, 4, 0.5, -15),
-    BackgroundColor3 = THEME.Panel,
-    Text = "<",
-    TextColor3 = THEME.Accent,
-    TextSize = 16,
-    Font = Enum.Font.GothamBold,
-    BorderSizePixel = 0,
-    AutoButtonColor = true,
-}, toolBar)
-corner(prevBtn, 8)
-
-local nextBtn = new("TextButton", {
-    Size = UDim2.fromOffset(34, 30),
-    Position = UDim2.new(1, -38, 0.5, -15),
-    BackgroundColor3 = THEME.Panel,
-    Text = ">",
-    TextColor3 = THEME.Accent,
-    TextSize = 16,
-    Font = Enum.Font.GothamBold,
-    BorderSizePixel = 0,
-    AutoButtonColor = true,
-}, toolBar)
-corner(nextBtn, 8)
-
--- кнопка рулетки: тап по двум блокам = расстояние между ними
+-- ==================== ВСТРОЕННАЯ РУЛЕТКА ====================
+-- тап по 1-му блоку -> тап по 2-му = расстояние в studs и в блоках
 local measureBtn = new("TextButton", {
-    Size = UDim2.fromOffset(36, 30),
-    Position = UDim2.new(0, 232, 0.5, -15),
+    Size = UDim2.fromOffset(44, 44),
+    Position = UDim2.new(0.5, -22, 1, -96),
     BackgroundColor3 = THEME.Panel,
     Text = "📏",
+    TextSize = 20,
     TextColor3 = THEME.Text,
-    TextSize = 16,
     Font = Enum.Font.GothamBold,
     BorderSizePixel = 0,
     AutoButtonColor = true,
-}, toolBar)
-corner(measureBtn, 8)
+}, gui)
+corner(measureBtn, 10)
+gradient(measureBtn, Color3.fromRGB(30, 60, 95), Color3.fromRGB(12, 26, 44), 90)
+stroke(measureBtn, THEME.Accent, 0.25, 1.5)
 
-local slotHolder = new("Frame", {
-    Size = UDim2.fromOffset(144, 40),
-    Position = UDim2.fromOffset(42, 6),
-    BackgroundTransparency = 1,
-}, toolBar)
-
-local PER_PAGE = 3
-local slots = {}
-local slotTools = {}
-local toolPage = 1
-local toolList = {}
-
-local function collectTools()
-    local list = {}
-    local seenT = {}
-    local function addT(t)
-        if t:IsA("Tool") and not seenT[t] then
-            seenT[t] = true
-            table.insert(list, t)
-        end
-    end
-    pcall(function()
-        for _, t in ipairs(Backpack:GetChildren()) do addT(t) end
-        local ch = player.Character
-        if ch then
-            for _, t in ipairs(ch:GetChildren()) do addT(t) end
-        end
-    end)
-    return list
-end
-
-for i = 1, PER_PAGE do
-    local b = new("TextButton", {
-        Size = UDim2.fromOffset(44, 40),
-        Position = UDim2.fromOffset((i - 1) * 50, 0),
-        BackgroundColor3 = THEME.Panel,
-        Text = "-",
-        TextSize = 18,
-        TextColor3 = THEME.Text,
-        Font = Enum.Font.GothamBold,
-        BorderSizePixel = 0,
-        AutoButtonColor = true,
-        Visible = false,
-    }, slotHolder)
-    corner(b, 8)
-    slots[i] = b
-    b.MouseButton1Click:Connect(function()
-        local tool = slotTools[i]
-        if tool and tool.Parent then
-            local ch = player.Character
-            if ch and ch:FindFirstChild("Humanoid") then
-                pcall(function() ch.Humanoid:EquipTool(tool) end)
-            end
-        end
-    end)
-end
-
-local function refreshToolBar()
-    toolList = collectTools()
-    local maxPage = math.max(1, math.ceil(#toolList / PER_PAGE))
-    if toolPage > maxPage then toolPage = maxPage end
-    for i = 1, PER_PAGE do
-        local b = slots[i]
-        local idx = (toolPage - 1) * PER_PAGE + i
-        local tool = toolList[idx]
-        slotTools[i] = tool
-        if tool then
-            b.Visible = true
-            local equipped = (tool.Parent == player.Character)
-            b.Text = toolIcon(tool)
-            b.BackgroundColor3 = equipped and THEME.Accent or THEME.Panel
-            b.TextColor3 = equipped and THEME.Bg or THEME.Text
-        else
-            b.Visible = false
-        end
-    end
-    prevBtn.TextColor3 = (toolPage > 1) and THEME.Accent or THEME.Dim
-    nextBtn.TextColor3 = (toolPage < maxPage) and THEME.Accent or THEME.Dim
-end
-
-trackConn(prevBtn.MouseButton1Click:Connect(function()
-    if toolPage > 1 then
-        toolPage = toolPage - 1
-        refreshToolBar()
-    end
-end))
-
-trackConn(nextBtn.MouseButton1Click:Connect(function()
-    local maxPage = math.max(1, math.ceil(#toolList / PER_PAGE))
-    if toolPage < maxPage then
-        toolPage = toolPage + 1
-        refreshToolBar()
-    end
-end))
-
-trackConn(player.CharacterAdded:Connect(function()
-    task.wait(0.5)
-    refreshToolBar()
-end))
-
--- подсветка взятого инструмента + обновление списка раз в полсекунды
-task.spawn(function()
-    while gui.Parent do
-        task.wait(0.5)
-        pcall(refreshToolBar)
-    end
-end)
-refreshToolBar()
-
--- ---------- встроенная рулетка (свой инструмент измерения) ----------
--- тап по 1-му блоку -> тап по 2-му = расстояние в studs и в блоках
 local measureLabel = new("TextLabel", {
-    Size = UDim2.fromOffset(272, 20),
-    Position = UDim2.new(0.5, -136, 1, -156),
+    Size = UDim2.fromOffset(250, 22),
+    Position = UDim2.new(0.5, -125, 1, -124),
     BackgroundColor3 = THEME.Bg,
     Text = "",
     TextColor3 = THEME.Text,
-    TextSize = 11,
+    TextSize = 12,
     Font = Enum.Font.GothamBold,
     BorderSizePixel = 0,
     TextTruncate = Enum.TextTruncate.AtEnd,
@@ -715,29 +552,55 @@ local function makeMarker(pos, color)
     }, markerFolder)
 end
 
--- ищем блок под точкой тапа (луч из камеры, только папка Blocks)
+-- ищем блок под точкой тапа.
+-- На телефонах координаты тапа могут быть со смещением —
+-- пробуем 3 способа расчёта луча, пока один не попадёт
 local function pickBlockPoint(i)
     local camW = workspace.CurrentCamera
     if not camW then return nil end
-    local ok, ray = pcall(function()
-        return camW:ViewportPointToRay(i.Position.X, i.Position.Y)
-    end)
-    if not ok or not ray then return nil end
+    local px, py = i.Position.X, i.Position.Y
     local params = RaycastParams.new()
     params.FilterType = Enum.RaycastFilterType.Exclude
     local excl = { gui, markerFolder }
     if player.Character then table.insert(excl, player.Character) end
     params.FilterDescendantsInstances = excl
-    local hit = workspace:Raycast(ray.Origin, ray.Direction * 2000, params)
-    if not hit then return nil end
     local bf = workspace:FindFirstChild("Blocks")
-    if not bf then return nil end
-    local cur = hit.Instance
-    while cur and cur.Parent ~= bf do
-        cur = cur.Parent
-    end
-    if cur and cur.Parent == bf and cur:FindFirstChild("PPart") then
+
+    local function castRay(ray)
+        if not ray then return nil end
+        local hit = workspace:Raycast(ray.Origin, ray.Direction * 2000, params)
+        if not hit or not hit.Instance or not hit.Instance:IsA("BasePart") then return nil end
+        if bf then
+            local cur = hit.Instance
+            while cur and cur.Parent ~= bf do
+                cur = cur.Parent
+            end
+            if cur and cur.Parent == bf then
+                return hit.Position
+            end
+        end
+        -- тапнули мимо блока, но по детали/земле — тоже считаем
         return hit.Position
+    end
+
+    -- способ 1: координаты тапа как viewport-координаты
+    local ok1, ray1 = pcall(function() return camW:ViewportPointToRay(px, py) end)
+    if ok1 and ray1 then
+        local pos = castRay(ray1)
+        if pos then return pos end
+    end
+    -- способ 2: тап экранный, добавляем отступ сверху
+    local inset = 0
+    pcall(function() inset = GuiService:GetGuiInset().Y end)
+    local ok2, ray2 = pcall(function() return camW:ViewportPointToRay(px, py + inset) end)
+    if ok2 and ray2 then
+        local pos = castRay(ray2)
+        if pos then return pos end
+    end
+    -- способ 3: ScreenPointToRay — Roblox сам вычтет отступ
+    local ok3, ray3 = pcall(function() return camW:ScreenPointToRay(px, py + inset) end)
+    if ok3 and ray3 then
+        return castRay(ray3)
     end
     return nil
 end
