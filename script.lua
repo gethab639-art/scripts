@@ -3,6 +3,8 @@
     Build A Boat For Treasure (PlaceId 537413528)
     Вкладка АНАЛИЗ: живая 3D-модель постройки любого игрока, типы блоков, масса, размер.
     Вкладка БИЛД: копирование постройки целиком с автопокупкой недостающих блоков.
+    Точ-в-точ: пружины/верёвки/бары ставятся с CFrame второй части,
+    констреинты (жёсткость, длины, торк, скорости) копируются через отвёртку.
 ]]
 
 if game.PlaceId ~= 537413528 then
@@ -16,7 +18,6 @@ local Players      = game:GetService("Players")
 local RunService   = game:GetService("RunService")
 local UserInput    = game:GetService("UserInputService")
 local GuiService   = game:GetService("GuiService")
-local TweenService = game:GetService("TweenService")
 
 local player   = Players.LocalPlayer
 local Backpack = player:WaitForChild("Backpack")
@@ -64,6 +65,34 @@ local BLOCKED_PROPS = {
     Health = true, LastGlobalTick = true, Anchored = true, Legacy = true,
     BindUp = true, BindDown = true, BindLeft = true, BindRight = true,
     BindFire = true, BindActivate = true, ControllerRef = true,
+}
+
+-- двухчастные блоки (ставятся с CFrame второй части — иначе крепятся криво)
+local TWO_PART = { Spring = true, Rope = true, Bar = true }
+
+-- внутреннее имя свойства -> имя в игре (отвёртка)
+local NUM_PROP_REMOTE = {
+    Stiffness = "Stiffness",
+    Damping = "Damping",
+    TargetLength = "Target length",
+    MaxLength = "Max length",
+    MinLength = "Min length",
+    Length = "Length",
+    AngleLimit = "Angle limit",
+    ExtendLength = "Piston length",
+    ServoTorque = "Servo torque",
+    ServoSpeed = "Servo speed",
+    WheelTorque = "Wheel torque",
+    MaxSpeed = "Wheel speed",
+    WaitDuration = "Delay time",
+}
+
+local BOOL_PROP_REMOTE = {
+    MatchRotation = "Match rotation",
+    ShowConstraint = "Show constraint",
+    Invertible = "Invertible",
+    ReverseRotation = "Reverse rotation",
+    ReverseSpin = "Reverse spin",
 }
 
 -- ==================== ИГРОВЫЕ ХЕЛПЕРЫ ====================
@@ -161,19 +190,19 @@ local function getTool(name)
 end
 
 -- ==================== СТИЛЬ ====================
--- глубокий океан + неон: тёмный фон, циан-золото, стеклянные панели
+-- премиум: тёмный графит + фиолетово-синий неон, мягкие обводки
 local THEME = {
-    Bg      = Color3.fromRGB(10, 14, 22),
-    Main    = Color3.fromRGB(18, 26, 40),
-    Panel   = Color3.fromRGB(24, 34, 52),
-    Accent  = Color3.fromRGB(0, 200, 255),
-    Accent2 = Color3.fromRGB(0, 255, 180),
+    Bg      = Color3.fromRGB(15, 15, 20),
+    Main    = Color3.fromRGB(22, 22, 30),
+    Panel   = Color3.fromRGB(30, 30, 42),
+    Accent  = Color3.fromRGB(130, 95, 255),
+    Accent2 = Color3.fromRGB(88, 180, 255),
     Gold    = Color3.fromRGB(255, 200, 70),
     Danger  = Color3.fromRGB(255, 85, 95),
     Ok      = Color3.fromRGB(90, 230, 130),
-    Text    = Color3.fromRGB(240, 248, 255),
-    Dim     = Color3.fromRGB(130, 150, 175),
-    Outline = Color3.fromRGB(40, 56, 80),
+    Text    = Color3.fromRGB(235, 238, 245),
+    Dim     = Color3.fromRGB(140, 145, 165),
+    Outline = Color3.fromRGB(50, 52, 72),
 }
 
 local conns = State.conns
@@ -238,7 +267,7 @@ local iconBtn = new("TextButton", {
     AutoButtonColor = true,
 }, gui)
 corner(iconBtn, 10)
-gradient(iconBtn, Color3.fromRGB(30, 60, 95), Color3.fromRGB(12, 26, 44), 90)
+gradient(iconBtn, Color3.fromRGB(72, 52, 160), Color3.fromRGB(28, 26, 48), 90)
 stroke(iconBtn, THEME.Accent, 0.25, 1.5)
 
 -- ==================== ОКНО ====================
@@ -276,7 +305,7 @@ local topBar = new("Frame", {
     BorderSizePixel = 0,
 }, win)
 corner(topBar, 12)
-local topGrad = gradient(topBar, Color3.fromRGB(26, 44, 70), THEME.Bg, 0)
+local topGrad = gradient(topBar, Color3.fromRGB(38, 34, 66), THEME.Bg, 0)
 new("Frame", {
     Size = UDim2.new(1, 0, 0, 14),
     Position = UDim2.new(0, 0, 1, -14),
@@ -423,18 +452,20 @@ end))
 
 -- ---------- перетаскивание с зажимом в экран ----------
 -- Тянуть можно за шапку И за надписи на ней (InputBegan не всплывает от детей).
+-- Двигаем по накопленному Delta — так тап и перетаскивание на телефоне
+-- считают координаты одинаково, кнопка не «уезжает» рывком.
 -- Позиция зажимается в границы экрана — окно/кнопка не улетят за край.
 local function makeDraggable(handle, target)
     local dragging = false
     local moved = false
-    local startMX, startMY = 0, 0
+    local accX, accY = 0, 0
     local startX, startY = 0, 0
     local function bind(el)
         el.InputBegan:Connect(function(i)
             if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
                 dragging = true
                 moved = false
-                startMX, startMY = i.Position.X, i.Position.Y
+                accX, accY = 0, 0
                 local ok, ap = pcall(function() return target.AbsolutePosition end)
                 if ok and ap then
                     startX, startY = ap.X, ap.Y
@@ -454,7 +485,9 @@ local function makeDraggable(handle, target)
     trackConn(UserInput.InputChanged:Connect(function(i)
         if not dragging then return end
         if i.UserInputType ~= Enum.UserInputType.MouseMovement and i.UserInputType ~= Enum.UserInputType.Touch then return end
-        local dx, dy = i.Position.X - startMX, i.Position.Y - startMY
+        accX = accX + i.Delta.X
+        accY = accY + i.Delta.Y
+        local dx, dy = accX, accY
         if math.abs(dx) + math.abs(dy) > 8 then moved = true end
         local scr = getScreenSize()
         pcall(function()
@@ -510,7 +543,7 @@ local measureBtn = new("TextButton", {
     AutoButtonColor = true,
 }, gui)
 corner(measureBtn, 10)
-gradient(measureBtn, Color3.fromRGB(30, 60, 95), Color3.fromRGB(12, 26, 44), 90)
+gradient(measureBtn, Color3.fromRGB(72, 52, 160), Color3.fromRGB(28, 26, 48), 90)
 stroke(measureBtn, THEME.Accent, 0.25, 1.5)
 
 local measureLabel = new("TextLabel", {
@@ -771,7 +804,7 @@ end, DROP_W)
 local viewport = new("ViewportFrame", {
     Size = UDim2.new(0.62, -14, 1, -40),
     Position = UDim2.fromOffset(0, 38),
-    BackgroundColor3 = Color3.fromRGB(8, 14, 24),
+    BackgroundColor3 = Color3.fromRGB(10, 10, 16),
     BorderSizePixel = 0,
     Ambient = Color3.fromRGB(200, 200, 200),
     LightColor = Color3.fromRGB(255, 255, 255),
@@ -1108,13 +1141,16 @@ end))
 
 -- ==================== БИЛД: ИНВЕНТАРЬ И МАГАЗИН ====================
 
+-- НЕ блоки, которые тоже лежат в Data — их нельзя считать блоками для замены
+local NOT_BLOCKS = { Gold = true }
+
 local function getOwned()
     local owned = {}
     local data = player:FindFirstChild("Data")
     if not data then return owned end
     for _, c in ipairs(data:GetChildren()) do
         local num = tonumber(c.Value)
-        if num and num > 0 then owned[c.Name] = num end
+        if num and num > 0 and not NOT_BLOCKS[c.Name] then owned[c.Name] = num end
     end
     return owned
 end
@@ -1236,6 +1272,46 @@ local function readPropsOf(model)
     return bools, nums
 end
 
+-- чтение живых констреинтов механизмов: пружина, верёвка, бар, серво, мотор/колёса
+local function readMechData(m, pp, bools, nums)
+    pcall(function()
+        local bn = m.Name
+        if bn == "Spring" then
+            local spc = pp:FindFirstChildOfClass("SpringConstraint")
+            if spc then
+                nums.Stiffness = spc.Stiffness
+                nums.Damping = spc.Damping
+                nums.TargetLength = spc.FreeLength
+                bools.Invertible = spc.LimitsEnabled
+                bools.ShowConstraint = spc.Visible
+            end
+            local pcc = pp:FindFirstChildOfClass("PrismaticConstraint")
+            if pcc then
+                nums.MaxLength = pcc.UpperLimit
+                nums.MinLength = pcc.LowerLimit
+            end
+        elseif bn == "Bar" or bn == "Rope" then
+            local rc = pp:FindFirstChildOfClass("RodConstraint") or pp:FindFirstChildOfClass("RopeConstraint")
+            if rc then
+                nums.Length = rc.Length
+                if bn == "Bar" and rc:IsA("RodConstraint") then nums.AngleLimit = rc.LimitAngle0 end
+                bools.ShowConstraint = rc.Visible
+            end
+            local ao = pp:FindFirstChildOfClass("AlignOrientation")
+            if ao then bools.MatchRotation = ao.Enabled end
+        elseif bn == "Servo" then
+            local hc = pp:FindFirstChildOfClass("HingeConstraint")
+            if hc then
+                nums.ServoTorque = hc.ServoMaxTorque
+                nums.ServoSpeed = hc.AngularSpeed
+            end
+        elseif bn == "Motor" or bn == "HugeMotor" or bn:find("Wheel") then
+            local hc = pp:FindFirstChildOfClass("HingeConstraint")
+            if hc then nums.WheelTorque = hc.MotorMaxTorque end
+        end
+    end)
+end
+
 -- полное чтение постройки: блоки + привязки механизмов (пучок Beam + ObjectValue)
 local function readBuild(plrName)
     local folder = blocksFolderOf(plrName)
@@ -1254,12 +1330,24 @@ local function readBuild(plrName)
             local bools, nums = {}, {}
             if State.copyProps then
                 bools, nums = readPropsOf(m)
+                readMechData(m, pp, bools, nums)
+            end
+            -- у двухчастных блоков (пружина/верёвка/бар) запоминаем вторую деталь
+            local secCF = nil
+            if TWO_PART[m.Name] then
+                for _, p2 in ipairs(m:GetChildren()) do
+                    if p2:IsA("BasePart") and p2 ~= pp then
+                        secCF = p2.CFrame
+                        break
+                    end
+                end
             end
             table.insert(entries, {
                 id = idc,
                 name = m.Name,
                 model = m,
                 cf = cf,
+                secCF = secCF,
                 size = pp.Size,
                 color = pp.Color,
                 transparency = pp.Transparency,
@@ -1271,7 +1359,12 @@ local function readBuild(plrName)
         end
     end
 
+    -- двухчастные (пружины/верёвки/бары) ставим последними — они цепляются
+    -- констреинтом к уже стоящим соседним блокам
     table.sort(entries, function(a, b)
+        local at = TWO_PART[a.name] and 1 or 0
+        local bt = TWO_PART[b.name] and 1 or 0
+        if at ~= bt then return at < bt end
         return a.cf.Position.Y < b.cf.Position.Y
     end)
 
@@ -1364,13 +1457,23 @@ local function placeOne(entry, myZone, relOf, owned, useName)
     local bName = useName or entry.name
     local amt = math.max(1, getBlockAmount(bName, owned))
     local target = relOf(entry.cf)
+    entry.targetCF = target -- запоминаем мировую позицию В МОЕЙ зоне для фазы масштаба
     local rel = myZone.CFrame:ToObjectSpace(target)
     local bt = getTool("BuildingTool")
     local placeRF = bt and bt:FindFirstChild("RF")
     if not placeRF then return nil end
     local anchored = entry.anchored
+    -- у двухчастных блоков (пружина/верёвка/бар) 7-й аргумент = CFrame второй части
+    local secTarget = nil
+    if entry.secCF then
+        secTarget = relOf(entry.secCF)
+    end
     local ok = pcall(function()
-        placeRF:InvokeServer(bName, amt, myZone, rel, anchored, target, false)
+        if secTarget then
+            placeRF:InvokeServer(bName, amt, myZone, rel, anchored, target, secTarget)
+        else
+            placeRF:InvokeServer(bName, amt, myZone, rel, anchored, target, false)
+        end
     end)
     if not ok then return nil end
     return findNewBlock(State.seen, 0.45)
@@ -1439,7 +1542,7 @@ local function phaseScale(entries)
             local sz = entry.size
             if math.abs(sz.X - 2) > 0.05 or math.abs(sz.Y - 2) > 0.05 or math.abs(sz.Z - 2) > 0.05 then
                 pcall(function()
-                    scaleRF:InvokeServer(b, sz, entry.cf)
+                    scaleRF:InvokeServer(b, sz, entry.targetCF or entry.cf)
                 end)
                 n = n + 1
                 task.wait(State.blockDelay * 0.5)
@@ -1491,12 +1594,25 @@ local function phaseProps(entries)
                 n = n + 1
             end
             for propName, val in pairs(entry.nums) do
+                -- внутреннее имя -> игровое (ServoTorque -> "Servo torque" и т.д.)
+                local rname = NUM_PROP_REMOTE[propName] or propName
+                if propName == "Speed" then
+                    if entry.name == "Piston" then rname = "Piston speed" end
+                    if entry.name == "Servo" then rname = "Servo speed" end
+                end
+                local sval = tostring(val)
+                -- крутящий момент в игре задаётся в мелких единицах (хранится x1000000)
+                if rname == "Servo torque" or rname == "Wheel torque" then
+                    local tv = tonumber(val) or 0
+                    if tv > 1000 then sval = tostring(tv / 1000000) end
+                end
                 pcall(function()
-                    propRF:InvokeServer(propName, { b }, tostring(val))
+                    propRF:InvokeServer(rname, { b }, sval)
                 end)
                 n = n + 1
             end
             for propName, val in pairs(entry.bools) do
+                local rname2 = BOOL_PROP_REMOTE[propName] or propName
                 local cur = nil
                 pcall(function()
                     local pv = b:FindFirstChild(propName) or b:FindFirstChild(propName, true)
@@ -1504,7 +1620,7 @@ local function phaseProps(entries)
                 end)
                 if cur ~= val then
                     pcall(function()
-                        propRF:InvokeServer(propName, { b })
+                        propRF:InvokeServer(rname2, { b })
                     end)
                     n = n + 1
                 end
