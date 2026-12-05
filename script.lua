@@ -1,25 +1,14 @@
---[[
-    BABFT STUDIO — анализатор построек + авто билд в одном окне
-    Build A Boat For Treasure (PlaceId 537413528)
-    Вкладка АНАЛИЗ: живая 3D-модель постройки любого игрока, типы блоков, масса, размер.
-    Вкладка БИЛД: копирование постройки целиком (отвёртка, механизмы, краска) с автопокупкой.
-]]
-
 if game.PlaceId ~= 537413528 then
     warn("[STUDIO] запусти скрипт в Build A Boat For Treasure")
     return
 end
-
 pcall(function() if getgenv().BABFT_STUDIO_UNLOAD then getgenv().BABFT_STUDIO_UNLOAD() end end)
-
 local Players      = game:GetService("Players")
 local RunService   = game:GetService("RunService")
 local UserInput    = game:GetService("UserInputService")
 local GuiService   = game:GetService("GuiService")
-
 local player   = Players.LocalPlayer
 local Backpack = player:WaitForChild("Backpack")
-
 local State = {
     building   = false,
     stopBuild  = false,
@@ -31,21 +20,17 @@ local State = {
     seen       = {},
     conns      = {},
 }
-
 local MAX_BLOCKS = 500
-
 local CONTROLLER_NAMES = {
     SwitchBig = true, Button = true, CarSeat = true, Switch = true,
     SensorBlock = true, RemoteController = true, PilotSeat = true,
     Lever = true, Gate = true, Delay = true,
 }
-
 local BKEYS = {
     BindFire = true, BindActivate = true,
     BindUp = true, BindDown = true,
     BindLeft = true, BindRight = true,
 }
-
 local PORT_ACTIONS = {
     Piston     = { BindUp = "Push", BindDown = "Pull" },
     Servo      = { BindLeft = "Left", BindRight = "Right" },
@@ -58,17 +43,12 @@ local PORT_ACTIONS = {
     Switch     = { BindFire = "Activate", BindActivate = "Activate" },
     Button     = { BindFire = "Activate", BindActivate = "Activate" },
 }
-
 local BLOCKED_PROPS = {
     Health = true, LastGlobalTick = true, Anchored = true, Legacy = true,
     BindUp = true, BindDown = true, BindLeft = true, BindRight = true,
     BindFire = true, BindActivate = true, ControllerRef = true,
 }
-
--- двухчастные блоки (ставятся с CFrame второй части — иначе крепятся криво)
 local TWO_PART = { Spring = true, Rope = true, Bar = true }
-
--- внутреннее имя свойства -> имя в игре (отвёртка)
 local NUM_PROP_REMOTE = {
     Stiffness = "Stiffness",
     Damping = "Damping",
@@ -88,7 +68,6 @@ local NUM_PROP_REMOTE = {
     FlightDistance = "Flight distance",
     SemitoneOffset = "Key",
 }
-
 local BOOL_PROP_REMOTE = {
     MatchRotation = "Match rotation",
     ShowConstraint = "Show constraint",
@@ -97,9 +76,6 @@ local BOOL_PROP_REMOTE = {
     ReverseSpin = "Reverse spin",
     ShowCrosshairs = "Crosshairs",
 }
-
--- ==================== ИГРОВЫЕ ХЕЛПЕРЫ ====================
-
 local function teamNameOf(plr)
     local t = plr and plr.Team
     if t and t.Name and t.Name ~= "" then return t.Name end
@@ -107,19 +83,16 @@ local function teamNameOf(plr)
     if ok and tc then return tc end
     return "?"
 end
-
 local function teamColorOf(plr)
     local c = nil
     pcall(function() c = plr.TeamColor.Color end)
     if c then return c end
     return Color3.fromRGB(120, 200, 255)
 end
-
 local function blocksFolderOf(plrName)
     local f = workspace:FindFirstChild("Blocks")
     return f and f:FindFirstChild(plrName)
 end
-
 local function countBlocksOf(plrName)
     local f = blocksFolderOf(plrName)
     if not f then return 0 end
@@ -129,8 +102,6 @@ local function countBlocksOf(plrName)
     end
     return n
 end
-
--- зона игрока: ищем ребёнка workspace с TeamColor-Value или со свойством TeamColor
 local function zoneObjOf(plrName)
     local plr = Players:FindFirstChild(plrName)
     if not plr then return nil end
@@ -153,7 +124,6 @@ local function zoneObjOf(plrName)
     end)
     return res
 end
-
 local function zoneBoundsOf(zoneObj)
     if not zoneObj then return nil, nil end
     if zoneObj:IsA("BasePart") then
@@ -165,7 +135,6 @@ local function zoneBoundsOf(zoneObj)
     if ok and cf then return cf, sz end
     return nil, nil
 end
-
 local function waitAlive()
     local ch = player.Character
     if ch and ch:FindFirstChild("Humanoid") and ch:FindFirstChild("HumanoidRootPart") then
@@ -175,7 +144,6 @@ local function waitAlive()
     task.wait(0.5)
     return player.Character
 end
-
 local function getTool(name)
     local ch = player.Character
     if ch and ch:FindFirstChild(name) then return ch:FindFirstChild(name) end
@@ -191,9 +159,6 @@ local function getTool(name)
     end
     return ch and ch:FindFirstChild(name)
 end
-
--- ==================== СТИЛЬ ====================
--- глубокий океан + неон: тёмный фон, циан-золото, стеклянные панели
 local THEME = {
     Bg      = Color3.fromRGB(15, 15, 20),
     Main    = Color3.fromRGB(22, 22, 30),
@@ -207,13 +172,11 @@ local THEME = {
     Dim     = Color3.fromRGB(140, 145, 165),
     Outline = Color3.fromRGB(50, 52, 72),
 }
-
 local conns = State.conns
 local function trackConn(c)
     table.insert(conns, c)
     return c
 end
-
 local function new(class, props, parent)
     local obj = Instance.new(class)
     for k, v in pairs(props) do
@@ -222,18 +185,15 @@ local function new(class, props, parent)
     if parent then pcall(function() obj.Parent = parent end) end
     return obj
 end
-
 local function corner(obj, r)
     return new("UICorner", { CornerRadius = UDim.new(0, r or 8) }, obj)
 end
-
 local function gradient(obj, c1, c2, rot)
     return new("UIGradient", {
         Color = ColorSequence.new(c1, c2),
         Rotation = rot or 90,
     }, obj)
 end
-
 local function stroke(obj, color, transparency, thickness)
     return new("UIStroke", {
         Color = color or THEME.Outline,
@@ -241,7 +201,6 @@ local function stroke(obj, color, transparency, thickness)
         Thickness = thickness or 1,
     }, obj)
 end
-
 local guiParent = nil
 pcall(function() if gethui then guiParent = gethui() end end)
 if not guiParent then
@@ -250,15 +209,12 @@ end
 if not guiParent then
     guiParent = player:WaitForChild("PlayerGui")
 end
-
 local gui = new("ScreenGui", {
     Name = "BABFT_STUDIO",
     ResetOnSpawn = false,
     ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
     IgnoreGuiInset = true,
 }, guiParent)
-
--- ---------- круглая кнопка-иконка (двигается, открывает окно) ----------
 local iconBtn = new("TextButton", {
     Size = UDim2.fromOffset(44, 44),
     Position = UDim2.new(0, 12, 0.35, 0),
@@ -272,8 +228,6 @@ local iconBtn = new("TextButton", {
 corner(iconBtn, 10)
 gradient(iconBtn, Color3.fromRGB(72, 52, 160), Color3.fromRGB(28, 26, 48), 90)
 stroke(iconBtn, THEME.Accent, 0.25, 1.5)
-
--- ==================== ОКНО ====================
 local function getScreenSize()
     local s = Vector2.new(1280, 720)
     pcall(function()
@@ -282,13 +236,11 @@ local function getScreenSize()
     end)
     return s
 end
-
 local scr0 = getScreenSize()
 local WIN_W = math.min(620, math.floor(scr0.X * 0.92))
 local WIN_H = math.min(460, math.floor(scr0.Y * 0.82))
 if WIN_W < 380 then WIN_W = 380 end
 if WIN_H < 300 then WIN_H = 300 end
-
 local win = new("Frame", {
     Size = UDim2.fromOffset(WIN_W, WIN_H),
     Position = UDim2.new(0.5, -WIN_W / 2, 0.5, -WIN_H / 2),
@@ -301,7 +253,6 @@ local win = new("Frame", {
 corner(win, 12)
 gradient(win, THEME.Main, THEME.Bg, 115)
 stroke(win, THEME.Accent, 0.35, 1.5)
-
 local topBar = new("Frame", {
     Size = UDim2.new(1, 0, 0, 38),
     BackgroundColor3 = THEME.Panel,
@@ -315,7 +266,6 @@ new("Frame", {
     BackgroundColor3 = THEME.Panel,
     BorderSizePixel = 0,
 }, topBar)
-
 new("TextLabel", {
     Size = UDim2.new(0, 24, 1, 0),
     Position = UDim2.new(0, 10, 0, 0),
@@ -326,7 +276,6 @@ new("TextLabel", {
     Font = Enum.Font.GothamBold,
     TextXAlignment = Enum.TextXAlignment.Left,
 }, topBar)
-
 new("TextLabel", {
     Size = UDim2.new(0, 220, 1, 0),
     Position = UDim2.new(0, 36, 0, 0),
@@ -337,7 +286,6 @@ new("TextLabel", {
     Font = Enum.Font.GothamBold,
     TextXAlignment = Enum.TextXAlignment.Left,
 }, topBar)
-
 local btnMin = new("TextButton", {
     Size = UDim2.new(0, 28, 0, 24),
     Position = UDim2.new(1, -104, 0, 7),
@@ -350,7 +298,6 @@ local btnMin = new("TextButton", {
     AutoButtonColor = true,
 }, topBar)
 corner(btnMin, 7)
-
 local btnClose = new("TextButton", {
     Size = UDim2.new(0, 28, 0, 24),
     Position = UDim2.new(1, -68, 0, 7),
@@ -363,16 +310,12 @@ local btnClose = new("TextButton", {
     AutoButtonColor = true,
 }, topBar)
 corner(btnClose, 7)
-
--- статусная строка (живет на вкладке БИЛД, но setStatus общий)
 local function setStatus(txt, color)
     if State.statusLabel then
         State.statusLabel.Text = txt
         State.statusLabel.TextColor3 = color or THEME.Text
     end
 end
-
--- ---------- вкладки (сегментированная панель с разделителями, стиль Gum Obsidian) ----------
 local tabRow = new("Frame", {
     Size = UDim2.new(1, -16, 0, 34),
     Position = UDim2.new(0, 8, 0, 38),
@@ -381,8 +324,6 @@ local tabRow = new("Frame", {
 }, win)
 corner(tabRow, 9)
 stroke(tabRow, THEME.Outline, 0.15, 1)
-
--- тонкая разделительная линия между сегментами вкладок
 new("Frame", {
     Size = UDim2.new(0, 1, 1, -12),
     Position = UDim2.new(0.5, -0.5, 0, 6),
@@ -391,24 +332,20 @@ new("Frame", {
     BorderSizePixel = 0,
     ZIndex = 2,
 }, tabRow)
-
 local pageArea = new("Frame", {
     Size = UDim2.new(1, -16, 1, -78),
     Position = UDim2.new(0, 8, 0, 74),
     BackgroundTransparency = 1,
 }, win)
-
 local pageAnalyze = new("Frame", {
     Size = UDim2.new(1, 0, 1, 0),
     BackgroundTransparency = 1,
 }, pageArea)
-
 local pageBuild = new("Frame", {
     Size = UDim2.new(1, 0, 1, 0),
     BackgroundTransparency = 1,
     Visible = false,
 }, pageArea)
-
 local tabBtns = {}
 local function mkTabBtn(txt, xFrac, tabName)
     local b = new("TextButton", {
@@ -428,10 +365,8 @@ local function mkTabBtn(txt, xFrac, tabName)
     tabBtns[tabName] = b
     return b
 end
-
 mkTabBtn("АНАЛИЗ", 0, "analyze")
 mkTabBtn("БИЛД", 0.5, "build")
-
 local function selectTab(name)
     for tabName, btn in pairs(tabBtns) do
         local active = (tabName == name)
@@ -446,33 +381,22 @@ local function selectTab(name)
     pageAnalyze.Visible = (name == "analyze")
     pageBuild.Visible = (name == "build")
 end
-
 trackConn(tabBtns.analyze.MouseButton1Click:Connect(function() selectTab("analyze") end))
 trackConn(tabBtns.build.MouseButton1Click:Connect(function() selectTab("build") end))
-
--- ---------- сворачивание / закрытие ----------
 local minimized = false
 trackConn(btnMin.MouseButton1Click:Connect(function()
     minimized = not minimized
     pageArea.Visible = not minimized
     win.Size = minimized and UDim2.fromOffset(WIN_W, 38) or UDim2.fromOffset(WIN_W, WIN_H)
 end))
-
 trackConn(btnClose.MouseButton1Click:Connect(function()
     win.Visible = false
 end))
-
 trackConn(UserInput.InputBegan:Connect(function(i, gp)
     if not gp and i.KeyCode == Enum.KeyCode.RightShift then
         win.Visible = not win.Visible
     end
 end))
-
--- ---------- перетаскивание с зажимом в экран ----------
--- Тянуть можно за шапку И за надписи на ней (InputBegan не всплывает от детей).
--- Двигаем по накопленному Delta — так тап и перетаскивание на телефоне
--- считают координаты одинаково, кнопка не «уезжает» рывком.
--- Позиция зажимается в границы экрана — окно/кнопка не улетят за край.
 local function makeDraggable(handle, target)
     local dragging = false
     local moved = false
@@ -538,28 +462,20 @@ local function makeDraggable(handle, target)
         moved = function() return moved end,
     }
 end
-
 local iconDrag = makeDraggable(iconBtn, iconBtn)
 makeDraggable(topBar, win)
-
 trackConn(iconBtn.MouseButton1Click:Connect(function()
     if iconDrag.moved() then return end
     win.Visible = not win.Visible
 end))
-
--- ==================== ВКЛАДКА АНАЛИЗ ====================
 local OPT2REAL = {}
-local typeFilter = nil -- выбранный тип блока (фильтр-подсветка 3D)
-local analyzePlayer = nil -- forward: вызывается из колбэка дропдауна
-
--- шапка вкладки: ник слева + цвет команды + выбор игрока справа
--- ZIndex выше вьюпорта/панелей — иначе выпадающий список рисуется ПОД ними
+local typeFilter = nil
+local analyzePlayer = nil
 local anaHead = new("Frame", {
     Size = UDim2.new(1, 0, 0, 30),
     BackgroundTransparency = 1,
     ZIndex = 20,
 }, pageAnalyze)
-
 local nameLabel = new("TextLabel", {
     Size = UDim2.new(0, 170, 1, 0),
     Position = UDim2.fromOffset(0, 0),
@@ -571,7 +487,6 @@ local nameLabel = new("TextLabel", {
     TextXAlignment = Enum.TextXAlignment.Left,
     TextTruncate = Enum.TextTruncate.AtEnd,
 }, anaHead)
-
 local baseSwatch = new("Frame", {
     Size = UDim2.fromOffset(16, 16),
     Position = UDim2.new(0, 174, 0.5, -8),
@@ -580,7 +495,6 @@ local baseSwatch = new("Frame", {
 }, anaHead)
 corner(baseSwatch, 5)
 stroke(baseSwatch, THEME.Outline, 0.2, 1)
-
 local function mkMiniDropdown(parent, options, default, cb, width, pos)
     local opts = options
     local cur = default or options[1]
@@ -657,16 +571,12 @@ local function mkMiniDropdown(parent, options, default, cb, width, pos)
         end,
     }
 end
-
 local DROP_W = 220
--- выбор игрока — в правом верхнем углу вкладки
 local plrDrop = mkMiniDropdown(anaHead, {}, "-", function(disp)
     local real = OPT2REAL[disp] or disp
     typeFilter = nil
     pcall(analyzePlayer, real)
 end, DROP_W)
-
--- ---------- 3D-вьюпорт ----------
 local viewport = new("ViewportFrame", {
     Size = UDim2.new(0.62, -14, 1, -40),
     Position = UDim2.fromOffset(0, 38),
@@ -677,22 +587,17 @@ local viewport = new("ViewportFrame", {
 }, pageAnalyze)
 corner(viewport, 10)
 stroke(viewport, THEME.Accent, 0.45, 1.5)
-
 local worldModel = new("WorldModel", {}, viewport)
 local cam = new("Camera", {}, viewport)
 viewport.CurrentCamera = cam
 cam.CameraType = Enum.CameraType.Scriptable
-
 local camDist = 25
 local yaw = 0
-
 local function clearViewport()
     for _, ch in ipairs(worldModel:GetChildren()) do
         pcall(function() ch:Destroy() end)
     end
 end
-
--- рендер постройки: только блоки на территории зоны игрока + bbox по 8 углам
 local function renderBuild(folder, zoneObj, filterName)
     clearViewport()
     local zoneCF, zoneSize = zoneBoundsOf(zoneObj)
@@ -750,8 +655,6 @@ local function renderBuild(folder, zoneObj, filterName)
     end
     return sizeVec
 end
-
--- ---------- панель статов (справа сверху) ----------
 local INFO_H = 104
 local infoPanel = new("Frame", {
     Size = UDim2.new(0.38, -8, 0, INFO_H),
@@ -761,7 +664,6 @@ local infoPanel = new("Frame", {
 }, pageAnalyze)
 corner(infoPanel, 10)
 stroke(infoPanel, THEME.Outline, 0.3, 1)
-
 local infoLabels = {}
 local INFO_KEYS = { "Блоков", "Типов", "Масса", "Размер" }
 for i, key in ipairs(INFO_KEYS) do
@@ -791,12 +693,9 @@ for i, key in ipairs(INFO_KEYS) do
     }, row)
     infoLabels[key] = t2
 end
-
 local function setInfo(key, text)
     pcall(function() infoLabels[key].Text = text end)
 end
-
--- ---------- список типов блоков (справа снизу, тап = фильтр 3D) ----------
 local typePanel = new("ScrollingFrame", {
     Size = UDim2.new(0.38, -8, 1, -(158 + 8)),
     Position = UDim2.new(0.62, 8, 0, 150),
@@ -814,15 +713,12 @@ new("UIPadding", {
     PaddingTop = UDim.new(0, 4), PaddingBottom = UDim.new(0, 4),
     PaddingLeft = UDim.new(0, 6), PaddingRight = UDim.new(0, 4),
 }, typePanel)
-
 local function clearTypeList()
     for _, ch in ipairs(typePanel:GetChildren()) do
         if ch:IsA("Frame") or ch:IsA("TextButton") then ch:Destroy() end
     end
 end
-
 local rerenderCurrent = nil
-
 local function fillTypeList(counts, colors)
     clearTypeList()
     local sum = 0
@@ -894,20 +790,16 @@ local function fillTypeList(counts, colors)
         end)
     end
 end
-
--- ---------- живой анализ (обновляется сам при изменении постройки) ----------
 local curFolder = nil
 local curAnalyzed = nil
 local liveConns = {}
 local livePending = false
-
 local function clearLive()
     for _, c in ipairs(liveConns) do
         pcall(function() c:Disconnect() end)
     end
     liveConns = {}
 end
-
 local function scheduleLive(plrName)
     if livePending then return end
     livePending = true
@@ -918,7 +810,6 @@ local function scheduleLive(plrName)
         end
     end)
 end
-
 function analyzePlayer(plrName)
     local plr = Players:FindFirstChild(plrName)
     nameLabel.Text = plrName
@@ -972,13 +863,11 @@ function analyzePlayer(plrName)
     table.insert(liveConns, folder.ChildAdded:Connect(function() scheduleLive(plrName) end))
     table.insert(liveConns, folder.ChildRemoved:Connect(function() scheduleLive(plrName) end))
 end
-
 rerenderCurrent = function()
     if curFolder and curAnalyzed then
         renderBuild(curFolder, zoneObjOf(curAnalyzed), typeFilter)
     end
 end
-
 local function refreshOptions()
     local names = {}
     OPT2REAL = {}
@@ -992,8 +881,6 @@ local function refreshOptions()
     table.sort(names)
     pcall(function() plrDrop:Set(names) end)
 end
-
--- вращение 3D-модели + анимированный градиент шапки
 trackConn(RunService.RenderStepped:Connect(function(dt)
     if not win.Visible then return end
     yaw = yaw + dt * 0.5
@@ -1004,12 +891,7 @@ trackConn(RunService.RenderStepped:Connect(function(dt)
         topGrad.Rotation = (os.clock() * 40) % 360
     end)
 end))
-
--- ==================== БИЛД: ИНВЕНТАРЬ И МАГАЗИН ====================
-
--- НЕ блоки, которые тоже лежат в Data — их нельзя считать блоками для замены
 local NOT_BLOCKS = { Gold = true }
-
 local function getOwned()
     local owned = {}
     local data = player:FindFirstChild("Data")
@@ -1020,7 +902,6 @@ local function getOwned()
     end
     return owned
 end
-
 local function getBlockAmount(name, owned)
     if owned and owned[name] then return owned[name] end
     local data = player:FindFirstChild("Data")
@@ -1033,7 +914,6 @@ local function getBlockAmount(name, owned)
     end
     return 0
 end
-
 local function buyBlock(name, qty)
     local ok = pcall(function()
         workspace.ItemBoughtFromShop:InvokeServer(name, qty)
@@ -1041,7 +921,6 @@ local function buyBlock(name, qty)
     task.wait(0.3)
     return ok and getBlockAmount(name) > 0
 end
-
 local function bestOwnedBlock(owned)
     local best, bestN = nil, 0
     for name, amt in pairs(owned) do
@@ -1049,19 +928,13 @@ local function bestOwnedBlock(owned)
     end
     return best, bestN
 end
-
--- ==================== БИЛД: ЧТЕНИЕ ЧУЖОЙ ПОСТРОЙКИ ====================
-
 local function ownBlocksFolder()
     return blocksFolderOf(player.Name)
 end
-
--- зона по объекту игрока + её CFrame
 local function zoneOf(plr)
     if not plr then return nil end
     return zoneObjOf(plr.Name)
 end
-
 local function zoneCFOfZone(zone)
     if not zone then return CFrame.new() end
     if zone:IsA("BasePart") then return zone.CFrame end
@@ -1075,7 +948,6 @@ local function zoneCFOfZone(zone)
     local pp = zone:FindFirstChildWhichIsA("BasePart")
     return pp and pp.CFrame or CFrame.new()
 end
-
 local function idOfBlockUp(inst, map)
     local cur = inst
     while cur and cur ~= workspace do
@@ -1084,14 +956,11 @@ local function idOfBlockUp(inst, map)
     end
     return nil, nil
 end
-
 local function isSeatController(blk)
     if blk.Name == "CarSeat" or blk.Name == "PilotSeat" then return true end
     if blk:FindFirstChildOfClass("VehicleSeat") or blk:FindFirstChildOfClass("Seat") then return true end
     return false
 end
-
--- порты привязок блока: Bind*-дети (ключ из IntValue/DefaultInputKeyCode) + фолбеки
 local function getTargetPorts(targetBlock)
     local ports = {}
     local seenP = {}
@@ -1125,7 +994,6 @@ local function getTargetPorts(targetBlock)
     end
     return ports
 end
-
 local function readPropsOf(model)
     local bools, nums = {}, {}
     for _, d in ipairs(model:GetDescendants()) do
@@ -1137,8 +1005,6 @@ local function readPropsOf(model)
     end
     return bools, nums
 end
-
--- чтение живых констрейнтов механизмов: пружина, верёвка, бар, серво, мотор/колёса
 local function readMechData(m, pp, bools, nums)
     pcall(function()
         local bn = m.Name
@@ -1177,16 +1043,12 @@ local function readMechData(m, pp, bools, nums)
         end
     end)
 end
-
--- полное чтение постройки: блоки + привязки механизмов (пучок Beam + ObjectValue)
 local function readBuild(plrName)
     local folder = blocksFolderOf(plrName)
     if not folder then return nil end
-
     local entries = {}
     local blockToId = {}
     local idc = 0
-
     for _, m in ipairs(folder:GetChildren()) do
         if m:IsA("Model") and m:FindFirstChild("PPart") then
             idc = idc + 1
@@ -1198,9 +1060,6 @@ local function readBuild(plrName)
                 bools, nums = readPropsOf(m)
                 readMechData(m, pp, bools, nums)
             end
-            -- у двухчастных блоков (пружина/верёвка/бар) запоминаем вторую деталь:
-            -- 1) прямые BasePart-дети модели, берём САМЫЙ ДАЛЬНИЙ от PPart (это второй конец),
-            -- 2) фоллбек — констрейнт в PPart: Attachment0/1, чей родитель не PPart
             local secCF = nil
             if TWO_PART[m.Name] then
                 local bestD = -1
@@ -1237,6 +1096,7 @@ local function readBuild(plrName)
                 size = pp.Size,
                 color = pp.Color,
                 transparency = pp.Transparency,
+                cancollide = pp.CanCollide,
                 anchored = pp.Anchored,
                 bools = bools,
                 nums = nums,
@@ -1244,16 +1104,12 @@ local function readBuild(plrName)
             })
         end
     end
-
-    -- двухчастные (пружины/верёвки/бары) ставим последними — они цепляются
-    -- констрейнтом к уже стоящим соседним блокам
     table.sort(entries, function(a, b)
         local at = TWO_PART[a.name] and 1 or 0
         local bt = TWO_PART[b.name] and 1 or 0
         if at ~= bt then return at < bt end
         return a.cf.Position.Y < b.cf.Position.Y
     end)
-
     if State.copyMech then
         for _, ctrl in ipairs(folder:GetChildren()) do
             if ctrl:IsA("Model") and ctrl:FindFirstChild("PPart")
@@ -1305,12 +1161,8 @@ local function readBuild(plrName)
             end
         end
     end
-
     return entries
 end
-
--- ==================== БИЛД: ФАЗЫ ПОСТРОЙКИ ====================
-
 local function snapshotOwn(seen)
     seen = seen or {}
     local f = ownBlocksFolder()
@@ -1321,7 +1173,6 @@ local function snapshotOwn(seen)
     end
     return seen
 end
-
 local function findNewBlock(seen, timeout)
     local t0 = os.clock()
     while os.clock() - t0 < (timeout or 0.45) do
@@ -1338,21 +1189,16 @@ local function findNewBlock(seen, timeout)
     end
     return nil
 end
-
 local function placeOne(entry, myZone, relOf, owned, useName)
     local bName = useName or entry.name
     local amt = math.max(1, getBlockAmount(bName, owned))
     local target = relOf(entry.cf)
-    entry.targetCF = target -- запоминаем мировую позицию В МОЕЙ зоне для фазы масштаба
+    entry.targetCF = target
     local rel = myZone.CFrame:ToObjectSpace(target)
     local bt = getTool("BuildingTool")
     local placeRF = bt and bt:FindFirstChild("RF")
     if not placeRF then return nil end
     local anchored = entry.anchored
-    -- у двухчастных блоков (пружина/верёвка/бар) 7-й аргумент = CFrame второй части.
-    -- ВАЖНО: такие блоки ставим строго как в игре (формат Pedrinosop):
-    -- anchored=true и БЕЗ relCF (4-й аргумент nil), иначе сервер игнорирует вторую
-    -- часть и вместо растянутой верёвки ставит блок-заглушку
     local secTarget = nil
     if entry.secCF then
         secTarget = relOf(entry.secCF)
@@ -1367,7 +1213,6 @@ local function placeOne(entry, myZone, relOf, owned, useName)
     if not ok then return nil end
     return findNewBlock(State.seen, 0.45)
 end
-
 local function phasePlace(entries, myZone, theirZone)
     local base = zoneCFOfZone(myZone)
     local src = zoneCFOfZone(theirZone)
@@ -1376,7 +1221,6 @@ local function phasePlace(entries, myZone, theirZone)
     local fallbackName = State.replaceBlocks and bestOwnedBlock(owned) or nil
     local failed = {}
     local placed = 0
-
     for i, entry in ipairs(entries) do
         if State.stopBuild then break end
         if placed >= MAX_BLOCKS then break end
@@ -1397,8 +1241,6 @@ local function phasePlace(entries, myZone, theirZone)
         if not entry.placed then table.insert(failed, entry) end
         task.wait(State.blockDelay)
     end
-
-    -- второй проход по неудачам
     if not State.stopBuild and #failed > 0 then
         setStatus("Достройка: " .. #failed .. " блоков")
         local still = {}
@@ -1415,12 +1257,8 @@ local function phasePlace(entries, myZone, theirZone)
         end
         failed = still
     end
-
     return placed, failed
 end
-
--- двухчастные блоки (пружина/верёвка/бар) ставились anchored=true (иначе сервер
--- не растягивает их), после стройки возвращаем исходное состояние якоря отвёрткой
 local function fixTwoPartAnchors(entries)
     local st = getTool("PropertiesTool")
     local prf = st and st:FindFirstChild("SetPropertieRF")
@@ -1446,7 +1284,6 @@ local function fixTwoPartAnchors(entries)
     end
     return n
 end
-
 local function phaseScale(entries)
     local st = getTool("ScalingTool")
     local scaleRF = st and st:FindFirstChild("RF")
@@ -1468,7 +1305,6 @@ local function phaseScale(entries)
     end
     return n
 end
-
 local function phasePaint(entries)
     local pTool = getTool("PaintingTool")
     local paintRF = pTool and pTool:FindFirstChild("RF")
@@ -1494,26 +1330,38 @@ local function phasePaint(entries)
     end
     return done
 end
-
--- отвёртка: сервер иногда принимает прозрачность только шагами 0.25 —
--- ставим значение, ПРОВЕРЯЕМ результат на блоке и добиваем серией шагов
+local function transpStr(t)
+    return tostring(math.floor(t * 100 + 0.5))
+end
+local function setOtherPartsTransp(b, t)
+    pcall(function()
+        for _, d in ipairs(b:GetDescendants()) do
+            if d:IsA("BasePart") and d.Name ~= "PPart" then
+                d.Transparency = t
+            end
+        end
+    end)
+end
 local function applyTransparency(propRF, b, target)
     local cur = nil
     pcall(function() cur = b.PPart.Transparency end)
-    if cur and math.abs(cur - target) <= 0.02 then return end
-    pcall(function() propRF:InvokeServer("Transparency", { b }, tostring(target)) end)
+    if cur and math.abs(cur - target) <= 0.02 then
+        setOtherPartsTransp(b, target)
+        return
+    end
+    pcall(function() propRF:InvokeServer("Transparency", { b }, transpStr(target)) end)
     task.wait(0.12)
     cur = nil
     pcall(function() cur = b.PPart.Transparency end)
     if not cur or math.abs(cur - target) > 0.02 then
         local steps = math.ceil(target / 0.25)
         for s = 1, steps do
-            pcall(function() propRF:InvokeServer("Transparency", { b }, tostring(s * 0.25)) end)
+            pcall(function() propRF:InvokeServer("Transparency", { b }, transpStr(s * 0.25)) end)
         end
+        task.wait(0.12)
     end
+    setOtherPartsTransp(b, target)
 end
-
--- чтение числового Value у поставленного блока (для проверки, применилось ли свойство)
 local function readNumValue(b, propName)
     local v = nil
     pcall(function()
@@ -1522,22 +1370,46 @@ local function readNumValue(b, propName)
     end)
     return v
 end
-
 local function phaseProps(entries)
     local prTool = getTool("PropertiesTool")
     local propRF = prTool and (prTool:FindFirstChild("SetPropertieRF") or prTool:FindFirstChild("RF"))
     if not propRF then return 0 end
     local n = 0
+    local tGroups, tOrder = {}, {}
+    for _, entry in ipairs(entries) do
+        local b = entry.placed
+        if b and b:FindFirstChild("PPart") and entry.transparency > 0.01 then
+            local key = transpStr(entry.transparency)
+            if not tGroups[key] then
+                tGroups[key] = {}
+                tOrder[#tOrder + 1] = key
+            end
+            table.insert(tGroups[key], entry)
+        end
+    end
+    for _, key in ipairs(tOrder) do
+        if State.stopBuild then break end
+        local g = tGroups[key]
+        for i = 1, #g, 100 do
+            local chunk = {}
+            for j = i, math.min(i + 99, #g) do
+                chunk[#chunk + 1] = g[j].placed
+            end
+            pcall(function() propRF:InvokeServer("Transparency", chunk, key) end)
+            n = n + #chunk
+        end
+        setStatus("Прозрачность " .. key .. "%...")
+        task.wait(0.15)
+        for _, entry in ipairs(g) do
+            if State.stopBuild then break end
+            applyTransparency(propRF, entry.placed, entry.transparency)
+        end
+    end
     for _, entry in ipairs(entries) do
         if State.stopBuild then break end
         local b = entry.placed
         if b and b:FindFirstChild("PPart") then
-            if entry.transparency > 0.01 then
-                applyTransparency(propRF, b, entry.transparency)
-                n = n + 1
-            end
             for propName, val in pairs(entry.nums) do
-                -- внутреннее имя -> игровое (ServoTorque -> "Servo torque" и т.д.)
                 local rname = NUM_PROP_REMOTE[propName] or propName
                 if propName == "Speed" then
                     if entry.name == "Piston" then rname = "Piston speed" end
@@ -1545,7 +1417,6 @@ local function phaseProps(entries)
                     if entry.name == "JetTurbine" then rname = "Jet speed" end
                 end
                 local sval = tostring(val)
-                -- крутящий момент в игре задаётся в мелких единицах (хранится x1000000)
                 if rname == "Servo torque" or rname == "Wheel torque" then
                     local tv = tonumber(val) or 0
                     if tv > 1000 then sval = tostring(tv / 1000000) end
@@ -1554,7 +1425,6 @@ local function phaseProps(entries)
                     propRF:InvokeServer(rname, { b }, sval)
                 end)
                 n = n + 1
-                -- проверяем, применилось ли; если нет — повтор одним вызовом
                 task.wait(0.08)
                 local got = readNumValue(b, propName)
                 if got ~= nil and math.abs(tonumber(got) - tonumber(val)) > 0.001 then
@@ -1576,7 +1446,6 @@ local function phaseProps(entries)
                     end)
                     n = n + 1
                     task.wait(0.08)
-                    -- проверка: если не переключилось — пробуем ещё раз с именем-значением
                     local cur2 = nil
                     pcall(function()
                         local pv2 = b:FindFirstChild(propName) or b:FindFirstChild(propName, true)
@@ -1593,7 +1462,87 @@ local function phaseProps(entries)
     end
     return n
 end
-
+local function getBlockCC(b)
+    if TWO_PART[b.Name] then
+        local any = false
+        pcall(function()
+            for _, d in ipairs(b:GetDescendants()) do
+                if d:IsA("BasePart") and d.CanCollide then any = true end
+            end
+        end)
+        return any
+    end
+    local pp = b:FindFirstChild("PPart")
+    return pp and pp.CanCollide or false
+end
+local function setOtherPartsCC(b, v)
+    pcall(function()
+        for _, d in ipairs(b:GetDescendants()) do
+            if d:IsA("BasePart") and d.Name ~= "PPart" then
+                d.CanCollide = v
+            end
+        end
+    end)
+end
+local function phaseCollision(entries)
+    local prTool = getTool("PropertiesTool")
+    local propRF = prTool and (prTool:FindFirstChild("SetPropertieRF") or prTool:FindFirstChild("RF"))
+    if not propRF then return 0 end
+    local ccOff, ccOn = {}, {}
+    for _, entry in ipairs(entries) do
+        local b = entry.placed
+        if b and b:FindFirstChild("PPart") then
+            local want = entry.cancollide and true or false
+            if getBlockCC(b) ~= want then
+                if want then
+                    ccOn[#ccOn + 1] = b
+                else
+                    ccOff[#ccOff + 1] = b
+                end
+            end
+        end
+    end
+    local n = 0
+    for _, list in ipairs({ ccOff, ccOn }) do
+        for i = 1, #list, 40 do
+            if State.stopBuild then break end
+            local chunk = {}
+            for j = i, math.min(i + 39, #list) do
+                chunk[#chunk + 1] = list[j]
+            end
+            pcall(function() propRF:InvokeServer("Collision", chunk) end)
+            n = n + #chunk
+            task.wait(0.1)
+        end
+    end
+    if n == 0 then return 0 end
+    for _, entry in ipairs(entries) do
+        local b = entry.placed
+        if b and TWO_PART[entry.name] and b:FindFirstChild("PPart") then
+            setOtherPartsCC(b, entry.cancollide and true or false)
+        end
+    end
+    task.wait(0.2)
+    for _, entry in ipairs(entries) do
+        if State.stopBuild then break end
+        local b = entry.placed
+        if b and b:FindFirstChild("PPart") then
+            local want = entry.cancollide and true or false
+            if getBlockCC(b) ~= want then
+                pcall(function() propRF:InvokeServer("Collision", { b }, tostring(want)) end)
+                task.wait(0.1)
+                if getBlockCC(b) ~= want then
+                    pcall(function() propRF:InvokeServer("Collision", { b }) end)
+                    task.wait(0.1)
+                end
+                if TWO_PART[entry.name] then
+                    setOtherPartsCC(b, want)
+                end
+            end
+        end
+    end
+    return n
+end
 local function phaseBinds(entries)
     local bTool = getTool("BindTool")
     local bindRF = bTool and bTool:FindFirstChild("RF")
@@ -1656,7 +1605,6 @@ local function phaseBinds(entries)
     end
     return done
 end
-
 local function phaseActivate(entries)
     waitAlive()
     local n = 0
@@ -1673,9 +1621,6 @@ local function phaseActivate(entries)
     end
     return n
 end
-
--- ==================== БИЛД: ЗАКУПКА И ОЧИСТКА ====================
-
 local function planMissing(entries)
     local owned = getOwned()
     local needed = {}
@@ -1689,7 +1634,6 @@ local function planMissing(entries)
     end
     return owned, missing
 end
-
 local function phaseBuy(missing)
     if not State.buyMissing or next(missing) == nil then return {} end
     local still = {}
@@ -1711,7 +1655,6 @@ local function phaseBuy(missing)
     end
     return still
 end
-
 local function clearZone()
     local f = ownBlocksFolder()
     if not f then return 0 end
@@ -1731,9 +1674,6 @@ local function clearZone()
     end
     return n
 end
-
--- ==================== БИЛД: СПИСОК СТРОЯЩИХСЯ И КОПИРОВАТЕЛЬ ====================
-
 local function listBuilders()
     local list = {}
     local counts = {}
@@ -1750,7 +1690,6 @@ local function listBuilders()
     table.sort(list, function(a, b) return counts[a] > counts[b] end)
     return list
 end
-
 local function copyBuild(plrName)
     if State.building then return end
     local plr = Players:FindFirstChild(plrName)
@@ -1764,7 +1703,6 @@ local function copyBuild(plrName)
         setStatus("Не нашёл зону " .. plrName, THEME.Danger)
         return
     end
-
     State.building = true
     State.stopBuild = false
     State.seen = snapshotOwn()
@@ -1775,7 +1713,6 @@ local function copyBuild(plrName)
             State.building = false
             return
         end
-
         setStatus("Прочитал " .. #entries .. " блоков")
         local _, missing = planMissing(entries)
         local missCount = 0
@@ -1793,7 +1730,6 @@ local function copyBuild(plrName)
                 end
             end
         end
-
         local placed, failed = phasePlace(entries, myZone, theirZone)
         setStatus("Поставлено " .. placed .. "/" .. #entries)
         if State.stopBuild then
@@ -1801,7 +1737,6 @@ local function copyBuild(plrName)
             State.building = false
             return
         end
-
         if not State.stopBuild and State.copyProps then
             setStatus("Масштаб...")
             phaseScale(entries)
@@ -1809,20 +1744,19 @@ local function copyBuild(plrName)
             phasePaint(entries)
             setStatus("Свойства...")
             phaseProps(entries)
+            setStatus("Коллизия...")
+            phaseCollision(entries)
         end
-
         if not State.stopBuild then
             setStatus("Якоря верёвок...")
             fixTwoPartAnchors(entries)
         end
-
         if not State.stopBuild and State.copyMech then
             setStatus("Механизмы...")
             local b = phaseBinds(entries)
             setStatus("Биндов: " .. b)
             phaseActivate(entries)
         end
-
         local leftN = 0
         for _ in pairs(failed or {}) do leftN = leftN + 1 end
         if leftN > 0 then
@@ -1833,11 +1767,6 @@ local function copyBuild(plrName)
         State.building = false
     end)
 end
-
--- ==================== БИЛД: ИНТЕРФЕЙС ВКЛАДКИ ====================
-
--- левая колонка выше правой (ZIndex) — иначе выпадающий список игроков
--- из левой колонки рисуется ПОД правой и его нельзя выбрать
 local colL = new("Frame", {
     Size = UDim2.new(0.5, -6, 1, -36),
     BackgroundTransparency = 1,
@@ -1849,8 +1778,6 @@ local colR = new("Frame", {
     BackgroundTransparency = 1,
     ZIndex = 5,
 }, pageBuild)
-
--- заголовок секции + тонкая разделительная линия под ним (стиль Gum Obsidian)
 local function mkSectionHead(txt, yPos, parent)
     new("TextLabel", {
         Size = UDim2.new(1, 0, 0, 14),
@@ -1871,7 +1798,6 @@ local function mkSectionHead(txt, yPos, parent)
     }, parent)
     return yPos + 20
 end
-
 local function mkButton(txt, yPos, h, parent, cb, isPrimary)
     local b = new("TextButton", {
         Size = UDim2.new(1, 0, 0, h or 26),
@@ -1890,7 +1816,6 @@ local function mkButton(txt, yPos, h, parent, cb, isPrimary)
     trackConn(b.MouseButton1Click:Connect(cb))
     return b
 end
-
 local function mkToggle(txt, yPos, parent, getF, setF)
     local row = new("Frame", {
         Size = UDim2.new(1, 0, 0, 24),
@@ -1930,7 +1855,6 @@ local function mkToggle(txt, yPos, parent, getF, setF)
     end))
     return row
 end
-
 local function mkSlider(txt, yPos, parent, minV, maxV, getF, setF)
     local row = new("Frame", {
         Size = UDim2.new(1, 0, 0, 30),
@@ -1986,7 +1910,6 @@ local function mkSlider(txt, yPos, parent, minV, maxV, getF, setF)
     end))
     return row
 end
-
 local function mkDropdown(txt, yPos, parent)
     local head = new("TextButton", {
         Size = UDim2.new(1, 0, 0, 26),
@@ -2067,11 +1990,9 @@ local function mkDropdown(txt, yPos, parent)
         get = function() return chosen end,
     }
 end
-
 local ySecL = mkSectionHead("КОПИРОВАНИЕ", 0, colL)
 local dd = mkDropdown("Игрок", ySecL, colL)
 local y = ySecL + 36
-
 mkButton("КОПИРОВАТЬ БИЛД", y, 28, colL, function()
     local sel = dd.get()
     if not sel then
@@ -2081,7 +2002,6 @@ mkButton("КОПИРОВАТЬ БИЛД", y, 28, colL, function()
     copyBuild(sel)
 end, true)
 y = y + 32
-
 mkButton("ЛУЧШИЙ БИЛД", y, 28, colL, function()
     local list = listBuilders()
     if #list == 0 then
@@ -2092,7 +2012,6 @@ mkButton("ЛУЧШИЙ БИЛД", y, 28, colL, function()
     copyBuild(list[1])
 end)
 y = y + 32
-
 mkButton("ОЧИСТИТЬ МОЮ ЗОНУ", y, 24, colL, function()
     if State.building then return end
     State.stopBuild = false
@@ -2103,12 +2022,10 @@ mkButton("ОЧИСТИТЬ МОЮ ЗОНУ", y, 24, colL, function()
     end)
 end)
 y = y + 28
-
 mkButton("СТОП", y, 24, colL, function()
     State.stopBuild = true
     setStatus("Останавливаю...", THEME.Danger)
 end)
-
 local ySecR = mkSectionHead("НАСТРОЙКИ", 0, colR)
 mkToggle("Свойства (отвертка)", ySecR + 2, colR,
     function() return State.copyProps end,
@@ -2125,7 +2042,6 @@ mkToggle("Заменять блоки, которых нет", ySecR + 80, colR,
 mkSlider("Задержка блока", ySecR + 108, colR, 0.05, 1.0,
     function() return State.blockDelay end,
     function(v) State.blockDelay = v end)
-
 local statusLabel = new("TextLabel", {
     Size = UDim2.new(1, 0, 0, 28),
     Position = UDim2.new(0, 0, 1, -30),
@@ -2139,25 +2055,18 @@ local statusLabel = new("TextLabel", {
 }, pageBuild)
 corner(statusLabel, 8)
 State.statusLabel = statusLabel
-
 local function refreshBuildPlayers()
     local list = listBuilders()
     dd.setOptions(list)
 end
-
--- при открытии вкладки БИЛД список обновляется сам
 trackConn(tabBtns.build.MouseButton1Click:Connect(function()
     pcall(refreshBuildPlayers)
 end))
-
--- ==================== ИГРОКИ ЗАШЛИ / ВЫШЛИ ====================
-
 trackConn(Players.PlayerAdded:Connect(function()
     task.wait(1)
     pcall(refreshOptions)
     pcall(refreshBuildPlayers)
 end))
-
 trackConn(Players.PlayerRemoving:Connect(function(plr)
     task.wait(1)
     pcall(refreshOptions)
@@ -2174,9 +2083,6 @@ trackConn(Players.PlayerRemoving:Connect(function(plr)
         end
     end
 end))
-
--- ==================== ВЫГРУЗКА И СТАРТ ====================
-
 getgenv().BABFT_STUDIO_UNLOAD = function()
     State.stopBuild = true
     clearLive()
@@ -2188,14 +2094,11 @@ getgenv().BABFT_STUDIO_UNLOAD = function()
     getgenv().BABFT_STUDIO_UNLOAD = nil
     warn("[STUDIO] выгружен")
 end
-
 task.spawn(function()
     task.wait(0.3)
     pcall(refreshOptions)
     pcall(refreshBuildPlayers)
 end)
-
 selectTab("analyze")
 win.Visible = true
-
 warn("[STUDIO] BABFT STUDIO загружен " .. os.date("%H:%M:%S"))
