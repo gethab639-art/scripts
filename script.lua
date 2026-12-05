@@ -2,9 +2,7 @@
     BABFT STUDIO — анализатор построек + авто билд в одном окне
     Build A Boat For Treasure (PlaceId 537413528)
     Вкладка АНАЛИЗ: живая 3D-модель постройки любого игрока, типы блоков, масса, размер.
-    Вкладка БИЛД: копирование постройки целиком с автопокупкой недостающих блоков.
-    Точ-в-точ: пружины/верёвки/бары ставятся с CFrame второй части,
-    констреинты (жёсткость, длины, торк, скорости) копируются через отвёртку.
+    Вкладка БИЛД: копирование постройки целиком (отвёртка, механизмы, краска) с автопокупкой.
 ]]
 
 if game.PlaceId ~= 537413528 then
@@ -85,6 +83,10 @@ local NUM_PROP_REMOTE = {
     WheelTorque = "Wheel torque",
     MaxSpeed = "Wheel speed",
     WaitDuration = "Delay time",
+    MaxForce = "Jet force",
+    FuseTime = "Fuse time",
+    FlightDistance = "Flight distance",
+    SemitoneOffset = "Key",
 }
 
 local BOOL_PROP_REMOTE = {
@@ -93,6 +95,7 @@ local BOOL_PROP_REMOTE = {
     Invertible = "Invertible",
     ReverseRotation = "Reverse rotation",
     ReverseSpin = "Reverse spin",
+    ShowCrosshairs = "Crosshairs",
 }
 
 -- ==================== ИГРОВЫЕ ХЕЛПЕРЫ ====================
@@ -190,7 +193,7 @@ local function getTool(name)
 end
 
 -- ==================== СТИЛЬ ====================
--- премиум: тёмный графит + фиолетово-синий неон, мягкие обводки
+-- глубокий океан + неон: тёмный фон, циан-золото, стеклянные панели
 local THEME = {
     Bg      = Color3.fromRGB(15, 15, 20),
     Main    = Color3.fromRGB(22, 22, 30),
@@ -317,7 +320,7 @@ new("TextLabel", {
     Size = UDim2.new(0, 24, 1, 0),
     Position = UDim2.new(0, 10, 0, 0),
     BackgroundTransparency = 1,
-    Text = "🌊",
+    Text = "\u{1F30A}",
     TextColor3 = THEME.Accent,
     TextSize = 16,
     Font = Enum.Font.GothamBold,
@@ -369,12 +372,25 @@ local function setStatus(txt, color)
     end
 end
 
--- ---------- вкладки ----------
+-- ---------- вкладки (сегментированная панель с разделителями, стиль Gum Obsidian) ----------
 local tabRow = new("Frame", {
-    Size = UDim2.new(1, 0, 0, 32),
-    Position = UDim2.new(0, 0, 0, 38),
-    BackgroundTransparency = 1,
+    Size = UDim2.new(1, -16, 0, 34),
+    Position = UDim2.new(0, 8, 0, 38),
+    BackgroundColor3 = THEME.Bg,
+    BorderSizePixel = 0,
 }, win)
+corner(tabRow, 9)
+stroke(tabRow, THEME.Outline, 0.15, 1)
+
+-- тонкая разделительная линия между сегментами вкладок
+new("Frame", {
+    Size = UDim2.new(0, 1, 1, -12),
+    Position = UDim2.new(0.5, -0.5, 0, 6),
+    BackgroundColor3 = THEME.Outline,
+    BackgroundTransparency = 0.2,
+    BorderSizePixel = 0,
+    ZIndex = 2,
+}, tabRow)
 
 local pageArea = new("Frame", {
     Size = UDim2.new(1, -16, 1, -78),
@@ -396,9 +412,9 @@ local pageBuild = new("Frame", {
 local tabBtns = {}
 local function mkTabBtn(txt, xFrac, tabName)
     local b = new("TextButton", {
-        Size = UDim2.new(0.5, -4, 1, -6),
-        Position = UDim2.new(xFrac, xFrac == 0 and 2 or 2, 0, 3),
-        BackgroundColor3 = THEME.Panel,
+        Size = UDim2.new(0.5, -6, 1, -8),
+        Position = UDim2.new(xFrac, xFrac == 0 and 2 or 4, 0, 4),
+        BackgroundTransparency = 1,
         Text = txt,
         TextColor3 = THEME.Dim,
         TextSize = 13,
@@ -406,8 +422,9 @@ local function mkTabBtn(txt, xFrac, tabName)
         BorderSizePixel = 0,
         AutoButtonColor = false,
         ClipsDescendants = true,
+        ZIndex = 2,
     }, tabRow)
-    corner(b, 8)
+    corner(b, 7)
     tabBtns[tabName] = b
     return b
 end
@@ -418,7 +435,8 @@ mkTabBtn("БИЛД", 0.5, "build")
 local function selectTab(name)
     for tabName, btn in pairs(tabBtns) do
         local active = (tabName == name)
-        btn.BackgroundColor3 = active and THEME.Accent or THEME.Panel
+        btn.BackgroundTransparency = active and 0 or 1
+        if active then btn.BackgroundColor3 = THEME.Accent end
         btn.TextColor3 = active and THEME.Bg or THEME.Dim
         for _, d in ipairs(btn:GetChildren()) do
             if d:IsA("UIGradient") then d:Destroy() end
@@ -527,158 +545,6 @@ makeDraggable(topBar, win)
 trackConn(iconBtn.MouseButton1Click:Connect(function()
     if iconDrag.moved() then return end
     win.Visible = not win.Visible
-end))
-
--- ==================== ВСТРОЕННАЯ РУЛЕТКА ====================
--- тап по 1-му блоку -> тап по 2-му = расстояние в studs и в блоках
-local measureBtn = new("TextButton", {
-    Size = UDim2.fromOffset(44, 44),
-    Position = UDim2.new(0.5, -22, 1, -96),
-    BackgroundColor3 = THEME.Panel,
-    Text = "📏",
-    TextSize = 20,
-    TextColor3 = THEME.Text,
-    Font = Enum.Font.GothamBold,
-    BorderSizePixel = 0,
-    AutoButtonColor = true,
-}, gui)
-corner(measureBtn, 10)
-gradient(measureBtn, Color3.fromRGB(72, 52, 160), Color3.fromRGB(28, 26, 48), 90)
-stroke(measureBtn, THEME.Accent, 0.25, 1.5)
-
-local measureLabel = new("TextLabel", {
-    Size = UDim2.fromOffset(250, 22),
-    Position = UDim2.new(0.5, -125, 1, -124),
-    BackgroundColor3 = THEME.Bg,
-    Text = "",
-    TextColor3 = THEME.Text,
-    TextSize = 12,
-    Font = Enum.Font.GothamBold,
-    BorderSizePixel = 0,
-    TextTruncate = Enum.TextTruncate.AtEnd,
-    Visible = false,
-}, gui)
-corner(measureLabel, 6)
-stroke(measureLabel, THEME.Accent, 0.4, 1)
-
-local measuring = false
-local mState = 0 -- 0 = ждём 1-ю точку, 1 = ждём 2-ю, 2 = результат показан
-local pick1 = nil
-local markerFolder = new("Folder", { Name = "BABFT_STUDIO_Markers" }, workspace)
-
-local function clearMarkers()
-    for _, m in ipairs(markerFolder:GetChildren()) do
-        pcall(function() m:Destroy() end)
-    end
-end
-
-local function makeMarker(pos, color)
-    return new("Part", {
-        Shape = Enum.PartType.Ball,
-        Size = Vector3.new(0.5, 0.5, 0.5),
-        CFrame = CFrame.new(pos),
-        Anchored = true,
-        CanCollide = false,
-        CanQuery = false,
-        Material = Enum.Material.Neon,
-        Color = color,
-    }, markerFolder)
-end
-
--- ищем блок под точкой тапа.
--- На телефонах координаты тапа могут быть со смещением —
--- пробуем 3 способа расчёта луча, пока один не попадёт
-local function pickBlockPoint(i)
-    local camW = workspace.CurrentCamera
-    if not camW then return nil end
-    local px, py = i.Position.X, i.Position.Y
-    local params = RaycastParams.new()
-    params.FilterType = Enum.RaycastFilterType.Exclude
-    local excl = { gui, markerFolder }
-    if player.Character then table.insert(excl, player.Character) end
-    params.FilterDescendantsInstances = excl
-    local bf = workspace:FindFirstChild("Blocks")
-
-    local function castRay(ray)
-        if not ray then return nil end
-        local hit = workspace:Raycast(ray.Origin, ray.Direction * 2000, params)
-        if not hit or not hit.Instance or not hit.Instance:IsA("BasePart") then return nil end
-        if bf then
-            local cur = hit.Instance
-            while cur and cur.Parent ~= bf do
-                cur = cur.Parent
-            end
-            if cur and cur.Parent == bf then
-                return hit.Position
-            end
-        end
-        -- тапнули мимо блока, но по детали/земле — тоже считаем
-        return hit.Position
-    end
-
-    -- способ 1: координаты тапа как viewport-координаты
-    local ok1, ray1 = pcall(function() return camW:ViewportPointToRay(px, py) end)
-    if ok1 and ray1 then
-        local pos = castRay(ray1)
-        if pos then return pos end
-    end
-    -- способ 2: тап экранный, добавляем отступ сверху
-    local inset = 0
-    pcall(function() inset = GuiService:GetGuiInset().Y end)
-    local ok2, ray2 = pcall(function() return camW:ViewportPointToRay(px, py + inset) end)
-    if ok2 and ray2 then
-        local pos = castRay(ray2)
-        if pos then return pos end
-    end
-    -- способ 3: ScreenPointToRay — Roblox сам вычтет отступ
-    local ok3, ray3 = pcall(function() return camW:ScreenPointToRay(px, py + inset) end)
-    if ok3 and ray3 then
-        return castRay(ray3)
-    end
-    return nil
-end
-
-trackConn(measureBtn.MouseButton1Click:Connect(function()
-    measuring = not measuring
-    measureBtn.BackgroundColor3 = measuring and THEME.Accent or THEME.Panel
-    measureBtn.TextColor3 = measuring and THEME.Bg or THEME.Text
-    measureLabel.Visible = measuring
-    clearMarkers()
-    pick1 = nil
-    mState = 0
-    if measuring then
-        -- убираем инструменты из рук, чтоб тап не ставил блоки
-        local ch = player.Character
-        if ch and ch:FindFirstChild("Humanoid") then
-            pcall(function() ch.Humanoid:UnequipTools() end)
-        end
-        measureLabel.Text = "Рулетка: тапни 1-ю точку по блоку"
-    end
-end))
-
-trackConn(UserInput.InputBegan:Connect(function(i, gp)
-    if not measuring or gp then return end
-    if i.UserInputType ~= Enum.UserInputType.Touch and i.UserInputType ~= Enum.UserInputType.MouseButton1 then return end
-    if mState == 2 then
-        -- результат был показан — новый замер с чистого листа
-        clearMarkers()
-        pick1 = nil
-        mState = 0
-        measureLabel.Text = "Рулетка: тапни 1-ю точку по блоку"
-    end
-    local pos = pickBlockPoint(i)
-    if not pos then return end
-    if mState == 0 then
-        pick1 = pos
-        makeMarker(pos, THEME.Accent)
-        mState = 1
-        measureLabel.Text = "Рулетка: теперь тапни 2-ю точку"
-    else
-        local d = (pos - pick1).Magnitude
-        makeMarker(pos, THEME.Accent2)
-        measureLabel.Text = string.format("Рулетка: %.1f studs (%.1f блока)", d, d / 2)
-        mState = 2
-    end
 end))
 
 -- ==================== ВКЛАДКА АНАЛИЗ ====================
@@ -1272,7 +1138,7 @@ local function readPropsOf(model)
     return bools, nums
 end
 
--- чтение живых констреинтов механизмов: пружина, верёвка, бар, серво, мотор/колёса
+-- чтение живых констрейнтов механизмов: пружина, верёвка, бар, сервo, мотор/колёса
 local function readMechData(m, pp, bools, nums)
     pcall(function()
         local bn = m.Name
@@ -1360,7 +1226,7 @@ local function readBuild(plrName)
     end
 
     -- двухчастные (пружины/верёвки/бары) ставим последними — они цепляются
-    -- констреинтом к уже стоящим соседним блокам
+    -- констрейнтом к уже стоящим соседним блокам
     table.sort(entries, function(a, b)
         local at = TWO_PART[a.name] and 1 or 0
         local bt = TWO_PART[b.name] and 1 or 0
@@ -1578,6 +1444,34 @@ local function phasePaint(entries)
     return done
 end
 
+-- отвёртка: сервер иногда принимает прозрачность только шагами 0.25 —
+-- ставим значение, ПРОВЕРЯЕМ результат на блоке и добиваем серией шагов
+local function applyTransparency(propRF, b, target)
+    local cur = nil
+    pcall(function() cur = b.PPart.Transparency end)
+    if cur and math.abs(cur - target) <= 0.02 then return end
+    pcall(function() propRF:InvokeServer("Transparency", { b }, tostring(target)) end)
+    task.wait(0.12)
+    cur = nil
+    pcall(function() cur = b.PPart.Transparency end)
+    if not cur or math.abs(cur - target) > 0.02 then
+        local steps = math.ceil(target / 0.25)
+        for s = 1, steps do
+            pcall(function() propRF:InvokeServer("Transparency", { b }, tostring(s * 0.25)) end)
+        end
+    end
+end
+
+-- чтение числового Value у поставленного блока (для проверки, применилось ли свойство)
+local function readNumValue(b, propName)
+    local v = nil
+    pcall(function()
+        local pv = b:FindFirstChild(propName) or b:FindFirstChild(propName, true)
+        if pv and (pv:IsA("IntValue") or pv:IsA("NumberValue")) then v = pv.Value end
+    end)
+    return v
+end
+
 local function phaseProps(entries)
     local prTool = getTool("PropertiesTool")
     local propRF = prTool and (prTool:FindFirstChild("SetPropertieRF") or prTool:FindFirstChild("RF"))
@@ -1588,9 +1482,7 @@ local function phaseProps(entries)
         local b = entry.placed
         if b and b:FindFirstChild("PPart") then
             if entry.transparency > 0.01 then
-                pcall(function()
-                    propRF:InvokeServer("Transparency", { b }, tostring(entry.transparency))
-                end)
+                applyTransparency(propRF, b, entry.transparency)
                 n = n + 1
             end
             for propName, val in pairs(entry.nums) do
@@ -1599,6 +1491,7 @@ local function phaseProps(entries)
                 if propName == "Speed" then
                     if entry.name == "Piston" then rname = "Piston speed" end
                     if entry.name == "Servo" then rname = "Servo speed" end
+                    if entry.name == "JetTurbine" then rname = "Jet speed" end
                 end
                 local sval = tostring(val)
                 -- крутящий момент в игре задаётся в мелких единицах (хранится x1000000)
@@ -1610,6 +1503,14 @@ local function phaseProps(entries)
                     propRF:InvokeServer(rname, { b }, sval)
                 end)
                 n = n + 1
+                -- проверяем, применилось ли; если нет — повтор одним вызовом
+                task.wait(0.08)
+                local got = readNumValue(b, propName)
+                if got ~= nil and math.abs(tonumber(got) - tonumber(val)) > 0.001 then
+                    pcall(function()
+                        propRF:InvokeServer(rname, { b }, sval)
+                    end)
+                end
             end
             for propName, val in pairs(entry.bools) do
                 local rname2 = BOOL_PROP_REMOTE[propName] or propName
@@ -1623,6 +1524,18 @@ local function phaseProps(entries)
                         propRF:InvokeServer(rname2, { b })
                     end)
                     n = n + 1
+                    task.wait(0.08)
+                    -- проверка: если не переключилось — пробуем ещё раз с именем-значением
+                    local cur2 = nil
+                    pcall(function()
+                        local pv2 = b:FindFirstChild(propName) or b:FindFirstChild(propName, true)
+                        if pv2 and pv2:IsA("BoolValue") then cur2 = pv2.Value end
+                    end)
+                    if cur2 ~= val then
+                        pcall(function()
+                            propRF:InvokeServer(rname2, { b }, tostring(val))
+                        end)
+                    end
                 end
             end
         end
@@ -1881,6 +1794,28 @@ local colR = new("Frame", {
     ZIndex = 5,
 }, pageBuild)
 
+-- заголовок секции + тонкая разделительная линия под ним (стиль Gum Obsidian)
+local function mkSectionHead(txt, yPos, parent)
+    new("TextLabel", {
+        Size = UDim2.new(1, 0, 0, 14),
+        Position = UDim2.new(0, 0, 0, yPos),
+        BackgroundTransparency = 1,
+        Text = txt,
+        TextColor3 = THEME.Dim,
+        TextSize = 10,
+        Font = Enum.Font.GothamBold,
+        TextXAlignment = Enum.TextXAlignment.Left,
+    }, parent)
+    new("Frame", {
+        Size = UDim2.new(1, 0, 0, 1),
+        Position = UDim2.new(0, 0, 0, yPos + 14),
+        BackgroundColor3 = THEME.Outline,
+        BackgroundTransparency = 0.4,
+        BorderSizePixel = 0,
+    }, parent)
+    return yPos + 20
+end
+
 local function mkButton(txt, yPos, h, parent, cb, isPrimary)
     local b = new("TextButton", {
         Size = UDim2.new(1, 0, 0, h or 26),
@@ -2077,8 +2012,9 @@ local function mkDropdown(txt, yPos, parent)
     }
 end
 
-local dd = mkDropdown("Игрок", 0, colL)
-local y = 34
+local ySecL = mkSectionHead("КОПИРОВАНИЕ", 0, colL)
+local dd = mkDropdown("Игрок", ySecL, colL)
+local y = ySecL + 36
 
 mkButton("КОПИРОВАТЬ БИЛД", y, 28, colL, function()
     local sel = dd.get()
@@ -2117,19 +2053,20 @@ mkButton("СТОП", y, 24, colL, function()
     setStatus("Останавливаю...", THEME.Danger)
 end)
 
-mkToggle("Свойства (отвёртка)", 0, colR,
+local ySecR = mkSectionHead("НАСТРОЙКИ", 0, colR)
+mkToggle("Свойства (отвертка)", ySecR + 2, colR,
     function() return State.copyProps end,
     function(v) State.copyProps = v end)
-mkToggle("Механизмы (поршни/моторы)", 26, colR,
+mkToggle("Механизмы (поршни/моторы)", ySecR + 28, colR,
     function() return State.copyMech end,
     function(v) State.copyMech = v end)
-mkToggle("Покупать недостающие блоки", 52, colR,
+mkToggle("Покупать недостающие блоки", ySecR + 54, colR,
     function() return State.buyMissing end,
     function(v) State.buyMissing = v end)
-mkToggle("Заменять блоки, которых нет", 78, colR,
+mkToggle("Заменять блоки, которых нет", ySecR + 80, colR,
     function() return State.replaceBlocks end,
     function(v) State.replaceBlocks = v end)
-mkSlider("Задержка блока", 106, colR, 0.05, 1.0,
+mkSlider("Задержка блока", ySecR + 108, colR, 0.05, 1.0,
     function() return State.blockDelay end,
     function(v) State.blockDelay = v end)
 
@@ -2191,7 +2128,6 @@ getgenv().BABFT_STUDIO_UNLOAD = function()
         pcall(function() c:Disconnect() end)
     end
     conns = {}
-    pcall(function() markerFolder:Destroy() end)
     pcall(function() gui:Destroy() end)
     getgenv().BABFT_STUDIO_UNLOAD = nil
     warn("[STUDIO] выгружен")
