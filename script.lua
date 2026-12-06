@@ -121,18 +121,20 @@ local function getBlocksFolder(who)
 end
 
 local function getMyZone()
+    local byName = nil
     for _, child in ipairs(Workspace:GetChildren()) do
-        if child:IsA("Model") or child:IsA("Folder") then
-            local tc = child:FindFirstChild("TeamColor")
-            if tc and tc:IsA("ValueBase") and tc.Value == LocalPlayer.TeamColor then
-                return child
-            end
-            if child.Name == (LocalPlayer.TeamColor.Name .. "Zone") then
+        local tc = child:FindFirstChild("TeamColor")
+        if tc then
+            local ok, val = pcall(function() return tc.Value end)
+            if ok and val == LocalPlayer.TeamColor then
                 return child
             end
         end
+        if child.Name == (LocalPlayer.TeamColor.Name .. "Zone") then
+            byName = child
+        end
     end
-    return Workspace:FindFirstChild("BlackZone")
+    return byName
 end
 
 local function zoneCFrame(zone)
@@ -613,7 +615,11 @@ end
 
 local function spawnMachine(zone, zc)
     DupeState.machineCount = DupeState.machineCount + 1
-    local zs = zone.Size
+    local okZ, zs = pcall(function() return zone.Size end)
+    if not okZ or not zs or zs.Z == 0 then
+        local okB, bcf, bsz = pcall(function() return zone:GetBoundingBox() end)
+        zs = (okB and bsz) or Vector3.new(120, 12, 120)
+    end
     local hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
     DupeState.oldPlayerCF = DupeState.oldPlayerCF or (hrp and hrp.CFrame)
     local cam = Workspace.CurrentCamera
@@ -1099,7 +1105,7 @@ local function infDupe(ana)
             setStatus("INF " .. miss.name .. ": готово, есть " .. getRealBlockCount(miss.name) .. "/" .. targets .. " (скейлов " .. got .. ")")
         end
     end
-    setStatus("INF дюп завершён. Жми НАЧАТЬ БИЛД")
+    setStatus("INF дюп завершён. Жми КОПИРОВАТЬ БИЛД")
     return true
 end
 
@@ -1406,7 +1412,14 @@ local function phaseBinds(ana)
         if State.stopFlag then
             return false
         end
-        local myController = bind.controller.placedBlock or bind.controller.preBlock
+        local ctrlEntry = nil
+        for _, e in ipairs(ana.flat) do
+            if e.model == bind.controller then
+                ctrlEntry = e
+                break
+            end
+        end
+        local myController = ctrlEntry and modelOf(ctrlEntry)
         if myController and myController.Parent then
             local acts, keys = {}, {}
             local keyed = false
@@ -1824,7 +1837,7 @@ local analyzeBtn = new("TextButton", {
 corner(8, analyzeBtn)
 
 local contentH = WIN_H - 48 - 32
-local vwH = math.clamp(math.floor(contentH * 0.32), 90, 150)
+local vwH = math.clamp(math.floor(contentH * 0.48), 170, math.max(170, contentH - 180))
 local view3D = new("ViewportFrame", {
     Size = UDim2.new(1, 0, 0, vwH),
     Position = UDim2.new(0, 0, 0, 38),
@@ -1865,8 +1878,8 @@ end)
 view3D.InputChanged:Connect(function(i)
     if not vdrag then return end
     if i.UserInputType ~= Enum.UserInputType.MouseMovement and i.UserInputType ~= Enum.UserInputType.Touch then return end
-    yaw = yaw + i.Delta.X * 0.01
-    pitch = math.clamp(pitch + i.Delta.Y * 0.01, -1.4, 0.4)
+    yaw = yaw + i.Delta.X * 0.02
+    pitch = math.clamp(pitch + i.Delta.Y * 0.02, -1.4, 0.4)
 end)
 trackConn(UserInput.InputEnded:Connect(function(i)
     if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
@@ -1920,7 +1933,7 @@ end
 
 trackConn(RunService.RenderStepped:Connect(function(dt)
     if not pageAnalyze.Visible or not win.Visible then return end
-    if not vdrag then yaw = yaw + dt * 0.25 end
+    if not vdrag then yaw = yaw + dt * 0.7 end
     pcall(function()
         vcam.CFrame = CFrame.fromEulerAnglesYXZ(pitch, yaw, 0) * CFrame.new(0, 0, dist)
     end)
@@ -1930,7 +1943,7 @@ local dupeBtn = new("TextButton", {
     Size = UDim2.new(1, 0, 0, 30),
     Position = UDim2.new(0, 0, 0, 38 + vwH + 6),
     BackgroundColor3 = THEME.Accent,
-    Text = "ДЮП ПОРШНЯМИ",
+    Text = "КОПИРОВАТЬ БИЛД",
     TextColor3 = Color3.fromRGB(20, 20, 20),
     Font = THEME.FontBold,
     TextSize = 12,
@@ -2160,9 +2173,20 @@ function buyMissingOne(m)
     updateGold()
 end
 
-local infBtn = new("TextButton", {
+local dupeBtn2 = new("TextButton", {
     Size = UDim2.new(1, 0, 0, 32),
     Position = UDim2.new(0, 0, 0, 0),
+    BackgroundColor3 = THEME.Accent,
+    Text = "ДЮП ПОРШНЯМИ",
+    TextColor3 = Color3.fromRGB(20, 20, 20),
+    Font = THEME.FontBold,
+    TextSize = 12,
+    ZIndex = 4,
+}, pageDupe)
+corner(8, dupeBtn2)
+local infBtn = new("TextButton", {
+    Size = UDim2.new(1, 0, 0, 32),
+    Position = UDim2.new(0, 0, 0, 40),
     BackgroundColor3 = THEME.AccentDim,
     Text = "INF ДЮП",
     TextColor3 = THEME.Text,
@@ -2173,7 +2197,7 @@ local infBtn = new("TextButton", {
 corner(8, infBtn)
 local clearBtn = new("TextButton", {
     Size = UDim2.new(1, 0, 0, 30),
-    Position = UDim2.new(0, 0, 0, 40),
+    Position = UDim2.new(0, 0, 0, 80),
     BackgroundColor3 = THEME.CardLine,
     Text = "ОЧИСТИТЬ ЗОНУ",
     TextColor3 = THEME.Text,
@@ -2184,7 +2208,7 @@ local clearBtn = new("TextButton", {
 corner(8, clearBtn)
 local stopBtn = new("TextButton", {
     Size = UDim2.new(1, 0, 0, 30),
-    Position = UDim2.new(0, 0, 0, 78),
+    Position = UDim2.new(0, 0, 0, 118),
     BackgroundColor3 = THEME.Bad,
     Text = "СТОП",
     TextColor3 = THEME.Text,
@@ -2195,9 +2219,9 @@ local stopBtn = new("TextButton", {
 corner(8, stopBtn)
 new("TextLabel", {
     Size = UDim2.new(1, 0, 0, 40),
-    Position = UDim2.new(0, 0, 0, 116),
+    Position = UDim2.new(0, 0, 0, 156),
     BackgroundTransparency = 1,
-    Text = "Сначала выбери игрока и нажми АНАЛИЗ на вкладке АНАЛИЗ",
+    Text = "При дюпе тебя телепортирует к машине — увидишь весь процесс. Сначала выбери игрока и нажми АНАЛИЗ.",
     TextColor3 = THEME.Dim,
     Font = THEME.Font,
     TextSize = 10,
@@ -2302,6 +2326,7 @@ local function setBusy(v)
     State.busy = v
     analyzeBtn.AutoButtonColor = not v
     dupeBtn.AutoButtonColor = not v
+    dupeBtn2.AutoButtonColor = not v
     buildBtn.AutoButtonColor = not v
     infBtn.AutoButtonColor = not v
 end
@@ -2355,6 +2380,44 @@ analyzeBtn.MouseButton1Click:Connect(function()
 end)
 
 dupeBtn.MouseButton1Click:Connect(function()
+    if State.busy then
+        return
+    end
+    if not State.analysis then
+        setStatus("Сначала сделай АНАЛИЗ")
+        return
+    end
+    runAsync(function()
+        local ana = State.analysis
+        State.missing = computeMissing(ana)
+        if #State.missing > 0 then
+            setStatus("Не хватает " .. #State.missing .. " видов блоков — сначала дюпаю поршнями...")
+            local ok = pistonDupe(ana)
+            if ok then
+                placeDupedBlocks(ana)
+            end
+            State.missing = computeMissing(ana)
+            if #State.missing > 0 then
+                setStatus("После дюпа всё ещё не хватает " .. #State.missing .. " видов — ставлю что есть")
+            end
+        end
+        setStatus("Фаза: размещение")
+        if not phasePlace(ana) then
+            return
+        end
+        setStatus("Фаза: масштаб")
+        phaseScale(ana)
+        setStatus("Фаза: краска")
+        phasePaint(ana)
+        setStatus("Фаза: свойства")
+        phaseProps(ana)
+        setStatus("Фаза: механизмы")
+        phaseBinds(ana)
+        setStatus("КОПИРОВАНИЕ ГОТОВО!")
+    end)
+end)
+
+dupeBtn2.MouseButton1Click:Connect(function()
     if State.busy then
         return
     end
