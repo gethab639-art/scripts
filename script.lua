@@ -1996,7 +1996,7 @@ local y = ySecL + 36
 mkButton("КОПИРОВАТЬ БИЛД", y, 28, colL, function()
     local sel = dd.get()
     if not sel then
-        setStatus("Выбери игрока в списке!", THEME.Danger)
+        setStatus("выбери игрока в списке!", THEME.Danger)
         return
     end
     copyBuild(sel)
