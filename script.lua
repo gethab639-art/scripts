@@ -7,10 +7,11 @@ local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local UserInput = game:GetService("UserInputService")
 local GuiService = game:GetService("GuiService")
-local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Workspace = game:GetService("Workspace")
 
 local LocalPlayer = Players.LocalPlayer
+local player = LocalPlayer
+local Backpack = player:WaitForChild("Backpack")
 
 if getgenv().BABFT_DUPE_UNLOAD then
     pcall(getgenv().BABFT_DUPE_UNLOAD)
@@ -33,42 +34,36 @@ local THEME = {
 }
 
 local MAX_BLOCKS = 500
-local PAINT_BATCH = 500
-local TRANSP_BATCH = 100
-local COLLISION_BATCH = 40
-local BLOCK_DELAY = 0.08
 
-local TWO_PART = { Rope = true, Spring = true, Bar = true }
-local NOT_BLOCKS = { Gold = true }
 local CONTROLLER_NAMES = {
     Switch = true, SwitchBig = true, Button = true, CarSeat = true,
     PilotSeat = true, SensorBlock = true, RemoteController = true,
     Lever = true, Gate = true, Delay = true,
 }
 
-local PORT_FALLBACK = {
-    Piston = { "Push", "Pull" },
-    Servo = { "Left", "Right" },
-    Motor = { "Forward", "Backward" },
-    HugeMotor = { "Forward", "Backward" },
-}
-
-local NUM_PROP_REMOTE = {
-    Torque = "Torque", Speed = "Speed", PistonSpeed = "Piston speed",
-    PistonLength = "Piston length", MaxForce = "Jet force",
-    FuseTime = "Fuse time", FlightDistance = "Flight distance",
-    SemitoneOffset = "Key", JetSpeed = "Jet speed",
-}
-
 local State = {
+    building = false,
+    stopBuild = false,
+    blockDelay = 0.25,
+    copyProps = true,
+    copyMech = true,
+    replaceBlocks = true,
+    seen = {},
     conns = {},
     busy = false,
-    stopFlag = false,
     analysis = nil,
+    analysisPlr = nil,
     missing = {},
     gui = nil,
     statusCb = nil,
 }
+
+local warnedOnce = {}
+local function warnOnce(key, msg)
+    if warnedOnce[key] then return end
+    warnedOnce[key] = true
+    warn("[DUPE] " .. (msg or key))
+end
 
 local function trackConn(c)
     if c then
@@ -84,306 +79,912 @@ local function setStatus(text)
     print("[DUPE] " .. tostring(text or ""))
 end
 
-local function getRealBlockCount(name)
-    local data = LocalPlayer:FindFirstChild("Data")
-    if data then
-        local item = data:FindFirstChild(name)
-        if item and item.Value ~= nil then
-            local used = item:FindFirstChild("Used")
-            local usedVal = (used and tonumber(used.Value)) or 0
-            local total = tonumber(item.Value) or 0
-            return math.max(0, math.floor(total - usedVal))
-        end
-    end
-    return 0
+local BKEYS = {
+    BindFire = true, BindActivate = true,
+    BindUp = true, BindDown = true,
+    BindLeft = true, BindRight = true,
+}
+
+local PORT_ACTIONS = {
+    Piston     = { BindUp = "Push", BindDown = "Pull" },
+    Servo      = { BindLeft = "Left", BindRight = "Right" },
+    Motor      = { BindUp = "Forward", BindDown = "Backward" },
+    HugeMotor  = { BindUp = "Forward", BindDown = "Backward" },
+    BoatMotor  = { BindUp = "Forward", BindDown = "Backward", BindLeft = "Left", BindRight = "Right" },
+    CarSeat    = { BindUp = "Forward", BindDown = "Backward", BindLeft = "Left", BindRight = "Right" },
+    PilotSeat  = { BindUp = "Forward", BindDown = "Backward", BindLeft = "Left", BindRight = "Right" },
+    LightBulb  = { BindFire = "Activate", BindActivate = "Activate" },
+    Switch     = { BindFire = "Activate", BindActivate = "Activate" },
+    Button     = { BindFire = "Activate", BindActivate = "Activate" },
+}
+
+local BLOCKED_PROPS = {
+    Health = true, LastGlobalTick = true, Anchored = true, Legacy = true,
+    BindUp = true, BindDown = true, BindLeft = true, BindRight = true,
+    BindFire = true, BindActivate = true, ControllerRef = true,
+}
+
+local TWO_PART = { Spring = true, Rope = true, Bar = true }
+
+local NUM_PROP_REMOTE = {
+    Stiffness = "Stiffness",
+    Damping = "Damping",
+    TargetLength = "Target length",
+    MaxLength = "Max length",
+    MinLength = "Min length",
+    Length = "Length",
+    AngleLimit = "Angle limit",
+    ExtendLength = "Piston length",
+    ServoTorque = "Servo torque",
+    ServoSpeed = "Servo speed",
+    WheelTorque = "Wheel torque",
+    MaxSpeed = "Wheel speed",
+    WaitDuration = "Delay time",
+    MaxForce = "Jet force",
+    FuseTime = "Fuse time",
+    FlightDistance = "Flight distance",
+    SemitoneOffset = "Key",
+}
+
+local BOOL_PROP_REMOTE = {
+    MatchRotation = "Match rotation",
+    ShowConstraint = "Show constraint",
+    Invertible = "Invertible",
+    ReverseRotation = "Reverse rotation",
+    ReverseSpin = "Reverse spin",
+    ShowCrosshairs = "Crosshairs",
+}
+
+local function blocksFolderOf(plrName)
+    local f = workspace:FindFirstChild("Blocks")
+    return f and f:FindFirstChild(plrName)
 end
 
-local function getBlockID(name)
-    local data = LocalPlayer:FindFirstChild("Data")
-    if data then
-        local item = data:FindFirstChild(name)
-        if item and tonumber(item.Value) then
-            return math.floor(tonumber(item.Value))
-        end
-    end
-    return 1
-end
-
-local function getBlocksFolder(who)
-    local root = Workspace:FindFirstChild("Blocks")
-    if not root then
-        return nil
-    end
-    return root:FindFirstChild(who)
-end
-
-local function zoneOfPlayer(plr)
+local function zoneObjOf(plrName)
+    local plr = Players:FindFirstChild(plrName)
+    if not plr then return nil end
     local res = nil
     pcall(function()
-        for _, z in ipairs(Workspace:GetChildren()) do
-            if z ~= Workspace.Blocks then
+        for _, z in ipairs(workspace:GetChildren()) do
+            if z ~= workspace.Blocks then
                 local tc = z:FindFirstChild("TeamColor")
-                if tc then
-                    local ok, val = pcall(function() return tc.Value end)
-                    if ok and val == plr.TeamColor then
-                        res = z
-                        break
-                    end
+                if tc and tc.Value == plr.TeamColor then
+                    res = z
+                    break
                 end
-                local ok2, ztc = pcall(function() return z.TeamColor end)
-                if ok2 and ztc == plr.TeamColor then
+                local ok, ztc = pcall(function() return z.TeamColor end)
+                if ok and ztc == plr.TeamColor then
                     res = z
                     break
                 end
             end
         end
     end)
-    if res then
-        return res
-    end
-    for _, child in ipairs(Workspace:GetChildren()) do
-        if child.Name == (plr.TeamColor.Name .. "Zone") then
-            return child
-        end
-    end
-    return nil
+    return res
 end
 
-local function getMyZone()
-    return zoneOfPlayer(LocalPlayer)
+local function waitAlive()
+    local ch = player.Character
+    if ch and ch:FindFirstChild("Humanoid") and ch:FindFirstChild("HumanoidRootPart") then
+        return ch
+    end
+    player.CharacterAdded:Wait()
+    task.wait(0.5)
+    return player.Character
 end
 
-local function zoneCFrame(zone)
-    if not zone then
-        return CFrame.new()
-    end
-    if zone:IsA("BasePart") then
-        return zone.CFrame
-    end
-    local ok, cf = pcall(function()
-        local c, _ = zone:GetBoundingBox()
-        return c
-    end)
-    if ok and cf then
-        return cf
-    end
-    local pp = zone:FindFirstChildWhichIsA("BasePart")
-    return pp and pp.CFrame or zone:GetPivot()
-end
-
-local warnedOnce = {}
-local function warnOnce(key, msg)
-    if warnedOnce[key] then return end
-    warnedOnce[key] = true
-    warn("[DUPE] " .. (msg or key))
-end
 local function getTool(name)
-    local ch = LocalPlayer.Character
-    if ch then
-        local t = ch:FindFirstChild(name)
-        if t then return t end
-    end
-    local b = LocalPlayer:FindFirstChild("Backpack")
-    if b then
-        local t = b:FindFirstChild(name)
-        if t and ch and ch:FindFirstChild("Humanoid") then
-            pcall(function()
-                ch.Humanoid:EquipTool(t)
-            end)
-            local t0 = os.clock()
-            while os.clock() - t0 < 2 do
-                ch = LocalPlayer.Character
-                if ch and ch:FindFirstChild(name) then
-                    return ch:FindFirstChild(name)
-                end
-                task.wait(0.1)
-            end
+    local ch = player.Character
+    if ch and ch:FindFirstChild(name) then return ch:FindFirstChild(name) end
+    local b = Backpack:FindFirstChild(name)
+    if b and ch and ch:FindFirstChild("Humanoid") then
+        ch.Humanoid:EquipTool(b)
+        local t0 = os.clock()
+        while os.clock() - t0 < 2 do
+            ch = player.Character
+            if ch and ch:FindFirstChild(name) then return ch:FindFirstChild(name) end
+            task.wait(0.1)
         end
-        if t then return t end
     end
     return ch and ch:FindFirstChild(name)
 end
 
-local function snapshot(folder)
-    local map = {}
-    if folder then
-        for _, b in ipairs(folder:GetChildren()) do
-            map[b] = true
+local NOT_BLOCKS = { Gold = true }
+
+local function getOwned()
+    local owned = {}
+    local data = player:FindFirstChild("Data")
+    if not data then return owned end
+    for _, c in ipairs(data:GetChildren()) do
+        local num = tonumber(c.Value)
+        if num and num > 0 and not NOT_BLOCKS[c.Name] then owned[c.Name] = num end
+    end
+    return owned
+end
+
+local function getBlockAmount(name, owned)
+    if owned and owned[name] then return owned[name] end
+    local data = player:FindFirstChild("Data")
+    if data then
+        local c = data:FindFirstChild(name)
+        if c then
+            local num = tonumber(c.Value)
+            if num then return math.floor(num) end
         end
     end
-    return map
+    return 0
 end
 
-local function blockPPart(model)
-    if not model then
-        return nil
+local function bestOwnedBlock(owned)
+    local best, bestN = nil, 0
+    for name, amt in pairs(owned) do
+        if amt > bestN then best, bestN = name, amt end
     end
-    return model:FindFirstChild("PPart") or model.PrimaryPart or model:FindFirstChildWhichIsA("BasePart")
+    return best, bestN
 end
 
-local function isControllerBlock(model)
-    if not model then
-        return false
+local function ownBlocksFolder()
+    return blocksFolderOf(player.Name)
+end
+
+local function zoneOf(plr)
+    if not plr then return nil end
+    return zoneObjOf(plr.Name)
+end
+
+local function zoneCFOfZone(zone)
+    if not zone then return CFrame.new() end
+    if zone:IsA("BasePart") then return zone.CFrame end
+    local ok, cf = pcall(function()
+        local c, _ = zone:GetBoundingBox()
+        return c
+    end)
+    if ok and cf then return cf end
+    local ok2, piv = pcall(function() return zone:GetPivot() end)
+    if ok2 and piv then return piv end
+    local pp = zone:FindFirstChildWhichIsA("BasePart")
+    return pp and pp.CFrame or CFrame.new()
+end
+
+local function idOfBlockUp(inst, map)
+    local cur = inst
+    while cur and cur ~= workspace do
+        if map[cur] then return map[cur], cur end
+        cur = cur.Parent
     end
-    if CONTROLLER_NAMES[model.Name] then
-        return true
-    end
-    if model:FindFirstChildWhichIsA("Seat", true) or model:FindFirstChildWhichIsA("VehicleSeat", true) then
-        return true
-    end
+    return nil, nil
+end
+
+local function isSeatController(blk)
+    if blk.Name == "CarSeat" or blk.Name == "PilotSeat" then return true end
+    if blk:FindFirstChildOfClass("VehicleSeat") or blk:FindFirstChildOfClass("Seat") then return true end
     return false
 end
 
-local function readBindsOf(folder)
-    local binds = {}
-    if not folder then
-        return binds
-    end
-    local function ownerOf(inst)
-        local cur = inst
-        while cur and cur.Parent do
-            if cur.Parent == folder then
-                return cur
+local function getTargetPorts(targetBlock)
+    local ports = {}
+    local seenP = {}
+    local function checkObj(obj)
+        if not obj or seenP[obj] then return end
+        if (obj:IsA("IntValue") or obj:IsA("NumberValue") or obj:IsA("ObjectValue")) and obj.Name ~= "Health" then
+            local actChild = obj:FindFirstChild("ActionName")
+            local isBind = BKEYS[obj.Name] == true or obj.Name:sub(1, 4) == "Bind"
+            if actChild or isBind then
+                seenP[obj] = true
+                local action = actChild and tostring(actChild.Value) or obj.Name
+                local keyVal = (obj:IsA("IntValue") or obj:IsA("NumberValue")) and obj.Value or -1
+                if (keyVal == -1 or keyVal == nil or keyVal <= 0) and obj:FindFirstChild("DefaultInputKeyCode") then
+                    keyVal = obj.DefaultInputKeyCode.Value
+                end
+                table.insert(ports, { port = obj.Name, action = action, key = keyVal or -1 })
             end
-            cur = cur.Parent
         end
-        return nil
     end
-    for _, model in ipairs(folder:GetChildren()) do
-        if isControllerBlock(model) then
-            local actions, keys = {}, {}
-            local isSeat = false
-            pcall(function()
-                isSeat = model:FindFirstChildWhichIsA("Seat", true) ~= nil
-                    or model:FindFirstChildWhichIsA("VehicleSeat", true) ~= nil
-                for _, d in ipairs(model:GetDescendants()) do
-                    if d:IsA("Beam") then
-                        local a0 = d:FindFirstChild("Attachment0")
-                        local a1 = d:FindFirstChild("Attachment1")
-                        local other = nil
-                        if a0 and ownerOf(a0) == model and a1 then
-                            other = a1
-                        elseif a1 and ownerOf(a1) == model and a0 then
-                            other = a0
-                        end
-                        if other then
-                            local target = ownerOf(other)
-                            if target and target ~= model then
-                                local portName = other.Name
-                                local action = portName
-                                local key = nil
-                                for _, pv in ipairs(other:GetChildren()) do
-                                    if pv:IsA("IntValue") then
-                                        key = tonumber(pv.Value)
-                                    elseif pv:IsA("StringValue") and pv.Name == "ActionName" then
-                                        action = pv.Value
-                                    end
-                                end
-                                if portName:sub(1, 4) ~= "Bind" then
-                                    local fb = PORT_FALLBACK[target.Name]
-                                    action = fb and fb[1] or "Activate"
-                                end
-                                actions[action] = actions[action] or {}
-                                table.insert(actions[action], { obj = other, target = target })
-                                if key then
-                                    keys[action] = key
-                                end
-                            end
-                        end
-                    elseif d:IsA("ObjectValue") and d.Value and d.Value:IsA("Instance") then
-                        local target = ownerOf(d.Value)
-                        if target and target ~= model then
-                            local action = d.Name
-                            if action:sub(1, 4) ~= "Bind" then
-                                local fb = PORT_FALLBACK[target.Name]
-                                action = fb and fb[1] or "Activate"
-                            end
-                            actions[action] = actions[action] or {}
-                            table.insert(actions[action], { obj = d, target = target })
+    for _, ch in ipairs(targetBlock:GetChildren()) do checkObj(ch) end
+    if #ports == 0 then
+        local pa = PORT_ACTIONS[targetBlock.Name]
+        if pa then
+            for portName, action in pairs(pa) do
+                local key = -1
+                if action == "Left" or action == "Right" then key = (action == "Left") and 97 or 100 end
+                if action == "Forward" or action == "Backward" then key = (action == "Forward") and 119 or 115 end
+                table.insert(ports, { port = portName, action = action, key = key })
+            end
+        end
+    end
+    return ports
+end
+
+local function readPropsOf(model)
+    local bools, nums = {}, {}
+    for _, d in ipairs(model:GetDescendants()) do
+        if d:IsA("BoolValue") and not BLOCKED_PROPS[d.Name] then
+            bools[d.Name] = d.Value
+        elseif (d:IsA("IntValue") or d:IsA("NumberValue")) and not BLOCKED_PROPS[d.Name] then
+            nums[d.Name] = d.Value
+        end
+    end
+    return bools, nums
+end
+
+local function readMechData(m, pp, bools, nums)
+    pcall(function()
+        local bn = m.Name
+        if bn == "Spring" then
+            local spc = pp:FindFirstChildOfClass("SpringConstraint")
+            if spc then
+                nums.Stiffness = spc.Stiffness
+                nums.Damping = spc.Damping
+                nums.TargetLength = spc.FreeLength
+                bools.Invertible = spc.LimitsEnabled
+                bools.ShowConstraint = spc.Visible
+            end
+            local pcc = pp:FindFirstChildOfClass("PrismaticConstraint")
+            if pcc then
+                nums.MaxLength = pcc.UpperLimit
+                nums.MinLength = pcc.LowerLimit
+            end
+        elseif bn == "Bar" or bn == "Rope" then
+            local rc = pp:FindFirstChildOfClass("RodConstraint") or pp:FindFirstChildOfClass("RopeConstraint")
+            if rc then
+                nums.Length = rc.Length
+                if bn == "Bar" and rc:IsA("RodConstraint") then nums.AngleLimit = rc.LimitAngle0 end
+                bools.ShowConstraint = rc.Visible
+            end
+            local ao = pp:FindFirstChildOfClass("AlignOrientation")
+            if ao then bools.MatchRotation = ao.Enabled end
+        elseif bn == "Servo" then
+            local hc = pp:FindFirstChildOfClass("HingeConstraint")
+            if hc then
+                nums.ServoTorque = hc.ServoMaxTorque
+                nums.ServoSpeed = hc.AngularSpeed
+            end
+        elseif bn == "Motor" or bn == "HugeMotor" or bn:find("Wheel") then
+            local hc = pp:FindFirstChildOfClass("HingeConstraint")
+            if hc then nums.WheelTorque = hc.MotorMaxTorque end
+        end
+    end)
+end
+
+local function readBuild(plrName)
+    local folder = blocksFolderOf(plrName)
+    if not folder then return nil end
+    local entries = {}
+    local blockToId = {}
+    local idc = 0
+    for _, m in ipairs(folder:GetChildren()) do
+        if m:IsA("Model") and m:FindFirstChild("PPart") then
+            idc = idc + 1
+            blockToId[m] = idc
+            local pp = m.PPart
+            local cf = pp.CFrame
+            local bools, nums = {}, {}
+            if State.copyProps then
+                bools, nums = readPropsOf(m)
+                readMechData(m, pp, bools, nums)
+            end
+            local secCF = nil
+            if TWO_PART[m.Name] then
+                local bestD = -1
+                for _, p2 in ipairs(m:GetChildren()) do
+                    if p2:IsA("BasePart") and p2 ~= pp then
+                        local d = (p2.Position - pp.Position).Magnitude
+                        if d > bestD then
+                            bestD = d
+                            secCF = p2.CFrame
                         end
                     end
                 end
-            end)
-            local hasAny = false
-            for _ in pairs(actions) do
-                hasAny = true
+                if not secCF then
+                    for _, c in ipairs(pp:GetChildren()) do
+                        if c:IsA("RopeConstraint") or c:IsA("RodConstraint")
+                            or c:IsA("SpringConstraint") or c:IsA("PrismaticConstraint") then
+                            for _, att in ipairs({ c.Attachment0, c.Attachment1 }) do
+                                if att and att.Parent and att.Parent:IsA("BasePart") and att.Parent ~= pp then
+                                    secCF = att.Parent.CFrame
+                                    break
+                                end
+                            end
+                        end
+                        if secCF then break end
+                    end
+                end
             end
-            if hasAny then
-                binds[#binds + 1] = { controller = model, actions = actions, keys = keys, isSeat = isSeat }
-            end
-        end
-    end
-    return binds
-end
-
-local function readBuild(plr)
-    local folder = getBlocksFolder(plr.Name)
-    if not folder then
-        return nil
-    end
-    local flat, counts, mechCount = {}, {}, 0
-    local minX, minY, minZ = math.huge, math.huge, math.huge
-    local maxX, maxY, maxZ = -math.huge, -math.huge, -math.huge
-    for _, model in ipairs(folder:GetChildren()) do
-        local pp = blockPPart(model)
-        if pp and not TWO_PART[model.Name] then
-            local cf = model:GetPivot()
-            local size = pp.Size
-            local entry = {
-                model = model,
-                name = model.Name,
-                worldCF = cf,
-                size = size,
+            table.insert(entries, {
+                id = idc,
+                name = m.Name,
+                model = m,
+                cf = cf,
+                secCF = secCF,
+                size = pp.Size,
                 color = pp.Color,
                 transparency = pp.Transparency,
                 cancollide = pp.CanCollide,
                 anchored = pp.Anchored,
-                castShadow = pp.CastShadow,
-                density = pp.CustomPhysicalProperties and pp.CustomPhysicalProperties.Density or nil,
-                attrs = {},
-            }
-            pcall(function()
-                for k, v in pairs(model:GetAttributes()) do
-                    entry.attrs[k] = v
-                end
-            end)
-            flat[#flat + 1] = entry
-            counts[model.Name] = (counts[model.Name] or 0) + 1
-            if isControllerBlock(model) then
-                mechCount = mechCount + 1
-            end
-            local sx, sy, sz = cf.Position.X + size.X / 2, cf.Position.Y + size.Y / 2, cf.Position.Z + size.Z / 2
-            local ex, ey, ez = cf.Position.X - size.X / 2, cf.Position.Y - size.Y / 2, cf.Position.Z - size.Z / 2
-            if sx > maxX then maxX = sx end
-            if sy > maxY then maxY = sy end
-            if sz > maxZ then maxZ = sz end
-            if ex < minX then minX = ex end
-            if ey < minY then minY = ey end
-            if ez < minZ then minZ = ez end
+                bools = bools,
+                nums = nums,
+                binds = {},
+            })
         end
     end
-    local sizeText = "0x0x0"
-    if #flat > 0 then
-        sizeText = string.format("%.0fx%.0fx%.0f", maxX - minX, maxY - minY, maxZ - minZ)
+    table.sort(entries, function(a, b)
+        local at = TWO_PART[a.name] and 1 or 0
+        local bt = TWO_PART[b.name] and 1 or 0
+        if at ~= bt then return at < bt end
+        return a.cf.Position.Y < b.cf.Position.Y
+    end)
+    if State.copyMech then
+        for _, ctrl in ipairs(folder:GetChildren()) do
+            if ctrl:IsA("Model") and ctrl:FindFirstChild("PPart")
+                and (CONTROLLER_NAMES[ctrl.Name] or isSeatController(ctrl)) then
+                local cid = blockToId[ctrl]
+                if cid then
+                    local connected = {}
+                    for _, d in ipairs(ctrl:GetDescendants()) do
+                        if d:IsA("Beam") then
+                            for _, att in ipairs({ d.Attachment0, d.Attachment1 }) do
+                                if att then
+                                    local tid, tb = idOfBlockUp(att, blockToId)
+                                    if tid and tb and tb ~= ctrl then connected[tb] = tid end
+                                end
+                            end
+                        end
+                    end
+                    for _, blk in ipairs(folder:GetChildren()) do
+                        if blk ~= ctrl then
+                            for _, d in ipairs(blk:GetDescendants()) do
+                                if d:IsA("ObjectValue") and d.Value then
+                                    local v = d.Value
+                                    if v == ctrl or (typeof(v) == "Instance" and v:IsDescendantOf(ctrl)) then
+                                        connected[blk] = blockToId[blk]
+                                        break
+                                    end
+                                end
+                            end
+                        end
+                    end
+                    local isSeat = isSeatController(ctrl)
+                    local seenRow = {}
+                    for tb, tid in pairs(connected) do
+                        for _, p in ipairs(getTargetPorts(tb)) do
+                            local key = isSeat and p.key or -1
+                            local rk = tostring(tid) .. "|" .. p.port .. "|" .. tostring(key)
+                            if not seenRow[rk] then
+                                seenRow[rk] = true
+                                for _, e in ipairs(entries) do
+                                    if e.id == cid then
+                                        table.insert(e.binds, { tid, p.port, key })
+                                        break
+                                    end
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
     end
-    return {
-        flat = flat,
-        counts = counts,
-        mechCount = mechCount,
-        sizeText = sizeText,
-        srcZone = zoneOfPlayer(plr),
-        binds = readBindsOf(folder),
-    }
+    return entries
+end
+
+local function snapshotOwn(seen)
+    seen = seen or {}
+    local f = ownBlocksFolder()
+    if f then
+        for _, m in ipairs(f:GetChildren()) do
+            if m:IsA("Model") then seen[m] = true end
+        end
+    end
+    return seen
+end
+
+local function findNewBlock(seen, timeout)
+    local t0 = os.clock()
+    while os.clock() - t0 < (timeout or 0.45) do
+        local f = ownBlocksFolder()
+        if f then
+            for _, m in ipairs(f:GetChildren()) do
+                if m:IsA("Model") and m:FindFirstChild("PPart") and not seen[m] then
+                    seen[m] = true
+                    return m
+                end
+            end
+        end
+        task.wait(0.05)
+    end
+    return nil
+end
+
+local function placeOne(entry, myZone, relOf, owned, useName)
+    local bName = useName or entry.name
+    local amt = math.max(1, getBlockAmount(bName, owned))
+    local target = relOf(entry.cf)
+    entry.targetCF = target
+    local rel = zoneCFOfZone(myZone):ToObjectSpace(target)
+    local bt = getTool("BuildingTool")
+    local placeRF = bt and bt:FindFirstChild("RF")
+    if not placeRF then
+        warnOnce("norf", "[DUPE] BuildingTool с RF не найден — возьми его в руки")
+        return nil
+    end
+    local anchored = entry.anchored
+    local secTarget = nil
+    if entry.secCF then
+        secTarget = relOf(entry.secCF)
+    end
+    local ok = pcall(function()
+        if secTarget then
+            placeRF:InvokeServer(bName, amt, myZone, nil, true, target, secTarget)
+        else
+            placeRF:InvokeServer(bName, amt, myZone, rel, anchored, target, false)
+        end
+    end)
+    if not ok then
+        warnOnce("invfail", "[DUPE] InvokeServer вернул ошибку")
+        return nil
+    end
+    local b = findNewBlock(State.seen, 0.45)
+    if not b then
+        warnOnce("notplaced", "[DUPE] Первый блок не встал: " .. bName)
+    end
+    return b
+end
+
+local function phasePlace(entries, myZone, theirZone)
+    local base = zoneCFOfZone(myZone)
+    local src = zoneCFOfZone(theirZone)
+    local function relOf(cf) return base * src:ToObjectSpace(cf) end
+    warn("[DUPE] zone=" .. myZone:GetFullName() .. " | src=" .. theirZone:GetFullName())
+    local owned = getOwned()
+    local fallbackName = State.replaceBlocks and bestOwnedBlock(owned) or nil
+    local failed = {}
+    local placed = 0
+    for i, entry in ipairs(entries) do
+        if State.stopBuild then break end
+        if placed >= MAX_BLOCKS then break end
+        setStatus("Ставлю блоки " .. i .. "/" .. #entries)
+        local b = placeOne(entry, myZone, relOf, owned, nil)
+        if b then
+            entry.placed = b
+            placed = placed + 1
+        else
+            if fallbackName and fallbackName ~= entry.name and getBlockAmount(fallbackName, owned) > 0 then
+                b = placeOne(entry, myZone, relOf, owned, fallbackName)
+                if b then
+                    entry.placed = b
+                    placed = placed + 1
+                end
+            end
+        end
+        if not entry.placed then
+            table.insert(failed, entry)
+            if #failed == 1 then
+                warn("[DUPE] НЕ ВСТАЛ первый блок: " .. entry.name .. " — статус внизу покажет прогресс")
+            end
+        end
+        task.wait(State.blockDelay)
+    end
+    if not State.stopBuild and #failed > 0 then
+        setStatus("Достройка: " .. #failed .. " блоков")
+        local still = {}
+        for _, entry in ipairs(failed) do
+            if State.stopBuild then break end
+            local b = placeOne(entry, myZone, relOf, getOwned(), nil)
+            if b then
+                entry.placed = b
+                placed = placed + 1
+            else
+                table.insert(still, entry)
+            end
+            task.wait(State.blockDelay)
+        end
+        failed = still
+    end
+    return placed, failed
+end
+
+local function fixTwoPartAnchors(entries)
+    local st = getTool("PropertiesTool")
+    local prf = st and st:FindFirstChild("SetPropertieRF")
+    if not prf then return 0 end
+    local n = 0
+    for _, entry in ipairs(entries) do
+        if State.stopBuild then break end
+        local b = entry.placed
+        if b and TWO_PART[entry.name] and b:FindFirstChild("PPart") then
+            local pp = b.PPart
+            if pp.Anchored ~= entry.anchored then
+                pcall(function()
+                    prf:InvokeServer("Anchored", { b }, tostring(entry.anchored))
+                end)
+                task.wait(0.08)
+                if pp.Anchored ~= entry.anchored then
+                    pcall(function() prf:InvokeServer("Anchored", { b }) end)
+                    task.wait(0.08)
+                end
+                if pp.Anchored == entry.anchored then n = n + 1 end
+            end
+        end
+    end
+    return n
+end
+
+local function phaseScale(entries)
+    local st = getTool("ScalingTool")
+    local scaleRF = st and st:FindFirstChild("RF")
+    if not scaleRF then return 0 end
+    local n = 0
+    for _, entry in ipairs(entries) do
+        if State.stopBuild then break end
+        local b = entry.placed
+        if b and b:FindFirstChild("PPart") then
+            local sz = entry.size
+            if math.abs(sz.X - 2) > 0.05 or math.abs(sz.Y - 2) > 0.05 or math.abs(sz.Z - 2) > 0.05 then
+                pcall(function()
+                    scaleRF:InvokeServer(b, sz, entry.targetCF or entry.cf)
+                end)
+                n = n + 1
+                task.wait(State.blockDelay * 0.5)
+            end
+        end
+    end
+    return n
+end
+
+local function phasePaint(entries)
+    local pTool = getTool("PaintingTool")
+    local paintRF = pTool and pTool:FindFirstChild("RF")
+    if not paintRF then return 0 end
+    local pairsList = {}
+    for _, entry in ipairs(entries) do
+        local b = entry.placed
+        if b and b:FindFirstChild("PPart") then
+            table.insert(pairsList, { b, entry.color })
+        end
+    end
+    local done = 0
+    for i = 1, #pairsList, 100 do
+        if State.stopBuild then break end
+        local chunk = {}
+        for j = i, math.min(i + 99, #pairsList) do
+            chunk[#chunk + 1] = pairsList[j]
+        end
+        pcall(function() paintRF:InvokeServer(chunk) end)
+        done = done + #chunk
+        setStatus("Краска " .. done .. "/" .. #pairsList)
+        task.wait(0.15)
+    end
+    return done
+end
+
+local function transpStr(t)
+    return tostring(math.floor(t * 100 + 0.5))
+end
+
+local function setOtherPartsTransp(b, t)
+    pcall(function()
+        for _, d in ipairs(b:GetDescendants()) do
+            if d:IsA("BasePart") and d.Name ~= "PPart" then
+                d.Transparency = t
+            end
+        end
+    end)
+end
+
+local function applyTransparency(propRF, b, target)
+    local cur = nil
+    pcall(function() cur = b.PPart.Transparency end)
+    if cur and math.abs(cur - target) <= 0.02 then
+        setOtherPartsTransp(b, target)
+        return
+    end
+    pcall(function() propRF:InvokeServer("Transparency", { b }, transpStr(target)) end)
+    task.wait(0.12)
+    cur = nil
+    pcall(function() cur = b.PPart.Transparency end)
+    if not cur or math.abs(cur - target) > 0.02 then
+        local steps = math.ceil(target / 0.25)
+        for s = 1, steps do
+            pcall(function() propRF:InvokeServer("Transparency", { b }, transpStr(s * 0.25)) end)
+        end
+        task.wait(0.12)
+    end
+    setOtherPartsTransp(b, target)
+end
+
+local function readNumValue(b, propName)
+    local v = nil
+    pcall(function()
+        local pv = b:FindFirstChild(propName) or b:FindFirstChild(propName, true)
+        if pv and (pv:IsA("IntValue") or pv:IsA("NumberValue")) then v = pv.Value end
+    end)
+    return v
+end
+
+local function phaseProps(entries)
+    local prTool = getTool("PropertiesTool")
+    local propRF = prTool and (prTool:FindFirstChild("SetPropertieRF") or prTool:FindFirstChild("RF"))
+    if not propRF then return 0 end
+    local n = 0
+    local tGroups, tOrder = {}, {}
+    for _, entry in ipairs(entries) do
+        local b = entry.placed
+        if b and b:FindFirstChild("PPart") and entry.transparency > 0.01 then
+            local key = transpStr(entry.transparency)
+            if not tGroups[key] then
+                tGroups[key] = {}
+                tOrder[#tOrder + 1] = key
+            end
+            table.insert(tGroups[key], entry)
+        end
+    end
+    for _, key in ipairs(tOrder) do
+        if State.stopBuild then break end
+        local g = tGroups[key]
+        for i = 1, #g, 100 do
+            local chunk = {}
+            for j = i, math.min(i + 99, #g) do
+                chunk[#chunk + 1] = g[j].placed
+            end
+            pcall(function() propRF:InvokeServer("Transparency", chunk, key) end)
+            n = n + #chunk
+        end
+        setStatus("Прозрачность " .. key .. "%...")
+        task.wait(0.15)
+        for _, entry in ipairs(g) do
+            if State.stopBuild then break end
+            applyTransparency(propRF, entry.placed, entry.transparency)
+        end
+    end
+    for _, entry in ipairs(entries) do
+        if State.stopBuild then break end
+        local b = entry.placed
+        if b and b:FindFirstChild("PPart") then
+            for propName, val in pairs(entry.nums) do
+                local rname = NUM_PROP_REMOTE[propName] or propName
+                if propName == "Speed" then
+                    if entry.name == "Piston" then rname = "Piston speed" end
+                    if entry.name == "Servo" then rname = "Servo speed" end
+                    if entry.name == "JetTurbine" then rname = "Jet speed" end
+                end
+                local sval = tostring(val)
+                if rname == "Servo torque" or rname == "Wheel torque" then
+                    local tv = tonumber(val) or 0
+                    if tv > 1000 then sval = tostring(tv / 1000000) end
+                end
+                pcall(function()
+                    propRF:InvokeServer(rname, { b }, sval)
+                end)
+                n = n + 1
+                task.wait(0.08)
+                local got = readNumValue(b, propName)
+                if got ~= nil and math.abs(tonumber(got) - tonumber(val)) > 0.001 then
+                    pcall(function()
+                        propRF:InvokeServer(rname, { b }, sval)
+                    end)
+                end
+            end
+            for propName, val in pairs(entry.bools) do
+                local rname2 = BOOL_PROP_REMOTE[propName] or propName
+                local cur = nil
+                pcall(function()
+                    local pv = b:FindFirstChild(propName) or b:FindFirstChild(propName, true)
+                    if pv and pv:IsA("BoolValue") then cur = pv.Value end
+                end)
+                if cur ~= val then
+                    pcall(function()
+                        propRF:InvokeServer(rname2, { b })
+                    end)
+                    n = n + 1
+                    task.wait(0.08)
+                    local cur2 = nil
+                    pcall(function()
+                        local pv2 = b:FindFirstChild(propName) or b:FindFirstChild(propName, true)
+                        if pv2 and pv2:IsA("BoolValue") then cur2 = pv2.Value end
+                    end)
+                    if cur2 ~= val then
+                        pcall(function()
+                            propRF:InvokeServer(rname2, { b }, tostring(val))
+                        end)
+                    end
+                end
+            end
+        end
+    end
+    return n
+end
+
+local function getBlockCC(b)
+    if TWO_PART[b.Name] then
+        local any = false
+        pcall(function()
+            for _, d in ipairs(b:GetDescendants()) do
+                if d:IsA("BasePart") and d.CanCollide then any = true end
+            end
+        end)
+        return any
+    end
+    local pp = b:FindFirstChild("PPart")
+    return pp and pp.CanCollide or false
+end
+
+local function setOtherPartsCC(b, v)
+    pcall(function()
+        for _, d in ipairs(b:GetDescendants()) do
+            if d:IsA("BasePart") and d.Name ~= "PPart" then
+                d.CanCollide = v
+            end
+        end
+    end)
+end
+
+local function phaseCollision(entries)
+    local prTool = getTool("PropertiesTool")
+    local propRF = prTool and (prTool:FindFirstChild("SetPropertieRF") or prTool:FindFirstChild("RF"))
+    if not propRF then return 0 end
+    local ccOff, ccOn = {}, {}
+    for _, entry in ipairs(entries) do
+        local b = entry.placed
+        if b and b:FindFirstChild("PPart") then
+            local want = entry.cancollide and true or false
+            if getBlockCC(b) ~= want then
+                if want then
+                    ccOn[#ccOn + 1] = b
+                else
+                    ccOff[#ccOff + 1] = b
+                end
+            end
+        end
+    end
+    local n = 0
+    for _, list in ipairs({ ccOff, ccOn }) do
+        for i = 1, #list, 40 do
+            if State.stopBuild then break end
+            local chunk = {}
+            for j = i, math.min(i + 39, #list) do
+                chunk[#chunk + 1] = list[j]
+            end
+            pcall(function() propRF:InvokeServer("Collision", chunk) end)
+            n = n + #chunk
+            task.wait(0.1)
+        end
+    end
+    if n == 0 then return 0 end
+    for _, entry in ipairs(entries) do
+        local b = entry.placed
+        if b and TWO_PART[entry.name] and b:FindFirstChild("PPart") then
+            setOtherPartsCC(b, entry.cancollide and true or false)
+        end
+    end
+    task.wait(0.2)
+    for _, entry in ipairs(entries) do
+        if State.stopBuild then break end
+        local b = entry.placed
+        if b and b:FindFirstChild("PPart") then
+            local want = entry.cancollide and true or false
+            if getBlockCC(b) ~= want then
+                pcall(function() propRF:InvokeServer("Collision", { b }, tostring(want)) end)
+                task.wait(0.1)
+                if getBlockCC(b) ~= want then
+                    pcall(function() propRF:InvokeServer("Collision", { b }) end)
+                    task.wait(0.1)
+                end
+                if TWO_PART[entry.name] then
+                    setOtherPartsCC(b, want)
+                end
+            end
+        end
+    end
+    return n
+end
+
+local function phaseBinds(entries)
+    local bTool = getTool("BindTool")
+    local bindRF = bTool and bTool:FindFirstChild("RF")
+    if not bindRF then return 0 end
+    local idToNew = {}
+    for _, entry in ipairs(entries) do
+        if entry.placed and entry.placed.Parent then
+            idToNew[entry.id] = entry.placed
+        end
+    end
+    local done = 0
+    for _, entry in ipairs(entries) do
+        if State.stopBuild then break end
+        local ctrl = entry.placed
+        if ctrl and ctrl.Parent and #entry.binds > 0 then
+            local keyedActs, keyedKeys, unkeyedActs = {}, {}, {}
+            local isSeat = isSeatController(ctrl)
+            for _, row in ipairs(entry.binds) do
+                local tid, portName, key = row[1], row[2], row[3]
+                local target = idToNew[tid]
+                if target then
+                    local action = nil
+                    local pa = PORT_ACTIONS[target.Name]
+                    if pa and pa[portName] then
+                        action = pa[portName]
+                    else
+                        local pv = target:FindFirstChild(portName)
+                        if pv then
+                            local ac = pv:FindFirstChild("ActionName")
+                            action = ac and tostring(ac.Value) or portName
+                        end
+                    end
+                    if action then
+                        local portObj = target:FindFirstChild(portName)
+                        if portObj and key and key > 0 then
+                            keyedActs[action] = keyedActs[action] or {}
+                            table.insert(keyedActs[action], portObj)
+                            keyedKeys[action] = key
+                        elseif portObj then
+                            unkeyedActs[action] = unkeyedActs[action] or {}
+                            table.insert(unkeyedActs[action], portObj)
+                        end
+                    end
+                end
+            end
+            local ok = false
+            if next(keyedActs) then
+                ok = pcall(function()
+                    bindRF:InvokeServer(keyedActs, { ctrl }, keyedKeys, false, isSeat)
+                end)
+            end
+            if next(unkeyedActs) then
+                local ok2 = pcall(function()
+                    bindRF:InvokeServer(unkeyedActs, { ctrl }, {}, false, false)
+                end)
+                ok = ok or ok2
+            end
+            if ok then done = done + 1 end
+        end
+    end
+    return done
+end
+
+local function phaseActivate(entries)
+    waitAlive()
+    local n = 0
+    for _, entry in ipairs(entries) do
+        local b = entry.placed
+        if b and b.Parent and CONTROLLER_NAMES[b.Name] then
+            local pp = b:FindFirstChild("PPart")
+            local cd = pp and pp:FindFirstChildOfClass("ClickDetector")
+            if cd and typeof(fireclickdetector) == "function" then
+                pcall(fireclickdetector, cd)
+                n = n + 1
+            end
+        end
+    end
+    return n
+end
+
+local function clearZone()
+    local f = ownBlocksFolder()
+    if not f then return 0 end
+    local delRF = nil
+    local dTool = getTool("DeleteTool") or getTool("DeletingTool")
+    if dTool then delRF = dTool:FindFirstChild("RF") end
+    local n = 0
+    for _, m in ipairs(f:GetChildren()) do
+        if State.stopBuild then break end
+        if m:IsA("Model") then
+            if delRF then
+                pcall(function() delRF:InvokeServer(m) end)
+            end
+            n = n + 1
+            task.wait(0.05)
+        end
+    end
+    return n
 end
 
 local function computeMissing(ana)
     local list = {}
-    for name, need in pairs(ana.counts) do
-        if not TWO_PART[name] and not NOT_BLOCKS[name] then
-            local have = getRealBlockCount(name)
-            if have < need then
-                list[#list + 1] = { name = name, need = need, have = have, missing = need - have }
-            end
+    local counts = ana and ana.counts or {}
+    for name, need in pairs(counts) do
+        local have = getBlockAmount(name, nil)
+        if have < need then
+            list[#list + 1] = { name = name, need = need, have = have, missing = need - have }
         end
     end
     table.sort(list, function(a, b)
@@ -392,449 +993,110 @@ local function computeMissing(ana)
     return list
 end
 
-local function propSet(model, propName, value)
-    local tool = getTool("PropertiesTool")
-    if not tool then
-        return false
+local function analyzeBuild(plrName)
+    local entries = readBuild(plrName)
+    if not entries then
+        return nil
     end
-    local rf = tool:FindFirstChild("SetPropertieRF") or tool:FindFirstChildWhichIsA("RemoteFunction")
-    if not rf then
-        return false
+    local counts = {}
+    local mechCount = 0
+    local minX, minY, minZ = math.huge, math.huge, math.huge
+    local maxX, maxY, maxZ = -math.huge, -math.huge, -math.huge
+    for _, e in ipairs(entries) do
+        e.worldCF = e.cf
+        counts[e.name] = (counts[e.name] or 0) + 1
+        if CONTROLLER_NAMES[e.name] or isSeatController(e.model) then
+            mechCount = mechCount + 1
+        end
+        local p = e.cf.Position
+        local sx, sy, sz = p.X + e.size.X / 2, p.Y + e.size.Y / 2, p.Z + e.size.Z / 2
+        local ex, ey, ez = p.X - e.size.X / 2, p.Y - e.size.Y / 2, p.Z - e.size.Z / 2
+        if sx > maxX then maxX = sx end
+        if sy > maxY then maxY = sy end
+        if sz > maxZ then maxZ = sz end
+        if ex < minX then minX = ex end
+        if ey < minY then minY = ey end
+        if ez < minZ then minZ = ez end
     end
-    return pcall(function()
-        rf:InvokeServer(propName, { model }, value)
-    end)
+    local sizeText = "0x0x0"
+    if #entries > 0 then
+        sizeText = string.format("%.0fx%.0fx%.0f", maxX - minX, maxY - minY, maxZ - minZ)
+    end
+    return {
+        flat = entries,
+        counts = counts,
+        mechCount = mechCount,
+        sizeText = sizeText,
+    }
 end
 
-local function scaleBlock(model, newSize, cf)
-    local tool = getTool("ScalingTool")
-    if not tool then
-        return false
+local function copyBuildMain(plrName, okMsg)
+    if State.busy then return end
+    local plr = Players:FindFirstChild(plrName)
+    if not plr then
+        setStatus("Игрок вышел — сделай АНАЛИЗ заново")
+        return
     end
-    local rf = tool:FindFirstChild("RF") or tool:FindFirstChildWhichIsA("RemoteFunction")
-    if not rf then
-        return false
+    local myZone = zoneOf(LocalPlayer)
+    local theirZone = zoneOf(plr)
+    if not myZone then
+        setStatus("Не нашёл свою зону!")
+        return
     end
-    return pcall(function()
-        rf:InvokeServer(model, newSize, cf)
-    end)
-end
-
-local function deleteBlock(model)
-    local tool = getTool("DeleteTool")
-    if not tool then
-        return false
+    if not theirZone then
+        setStatus("Не нашёл зону " .. plrName)
+        return
     end
-    local rf = tool:FindFirstChild("RF") or tool:FindFirstChildWhichIsA("RemoteFunction")
-    if not rf then
-        return false
+    State.building = true
+    State.stopBuild = false
+    State.seen = snapshotOwn()
+    setStatus("Читаю постройку " .. plrName .. "...")
+    local ok, entries = pcall(readBuild, plrName)
+    if not ok or not entries or #entries == 0 then
+        setStatus("У " .. plrName .. " нет блоков")
+        State.building = false
+        return
     end
-    return pcall(function()
-        rf:InvokeServer(model)
-    end)
-end
-
-local function clearMyZone(folder)
-    if not folder then
-        return 0
+    setStatus("Прочитал " .. #entries .. " блоков")
+    local counts = {}
+    for _, e in ipairs(entries) do
+        counts[e.name] = (counts[e.name] or 0) + 1
     end
-    local list = {}
-    for _, b in ipairs(folder:GetChildren()) do
-        list[#list + 1] = b
+    State.missing = computeMissing({ counts = counts })
+    if #State.missing > 0 then
+        setStatus("Не хватает " .. #State.missing .. " видов — докупи зелёными кнопками, ставлю что есть")
     end
-    for _, b in ipairs(list) do
-        if State.stopFlag then
-            break
-        end
-        pcall(function()
-            deleteBlock(b)
-        end)
-        task.wait(0.02)
+    local placed, failed = phasePlace(entries, myZone, theirZone)
+    setStatus("Поставлено " .. placed .. "/" .. #entries)
+    if State.stopBuild then
+        setStatus("Остановлено. Поставлено " .. placed)
+        State.building = false
+        return
     end
-    return #list
-end
-
-local function phasePlace(ana)
-    local zone = getMyZone()
-    if not zone then
-        setStatus("Ошибка: зона не найдена (TeamColor=" .. tostring(LocalPlayer.TeamColor) .. ")")
-        return false
+    setStatus("Масштаб...")
+    phaseScale(entries)
+    setStatus("Краска...")
+    phasePaint(entries)
+    setStatus("Свойства...")
+    phaseProps(entries)
+    setStatus("Коллизия...")
+    phaseCollision(entries)
+    setStatus("Якоря верёвок...")
+    fixTwoPartAnchors(entries)
+    setStatus("Механизмы...")
+    local nb = phaseBinds(entries)
+    setStatus("Биндов: " .. nb)
+    phaseActivate(entries)
+    local leftN = 0
+    for _ in pairs(failed or {}) do
+        leftN = leftN + 1
     end
-    local srcZone = ana.srcZone
-    if not srcZone or not srcZone.Parent then
-        setStatus("Ошибка: зона источника не найдена — сделай АНАЛИЗ заново")
-        return false
+    if leftN > 0 then
+        setStatus("Готово. Блоков не встало: " .. leftN)
+    else
+        setStatus((okMsg or "ГОТОВО") .. " Поставлено " .. placed .. " блоков")
     end
-    local bt = getTool("BuildingTool")
-    local placeRF = bt and bt:FindFirstChild("RF")
-    if not placeRF then
-        setStatus("BuildingTool с RF не найден — возьми его в руки")
-        return false
-    end
-    local folder = getBlocksFolder(LocalPlayer.Name)
-    if not folder then
-        setStatus("Ошибка: нет папки блоков")
-        return false
-    end
-    local zc = zoneCFrame(zone)
-    setStatus("Моя зона: " .. zone.Name .. " | база: " .. srcZone.Name .. " | ставлю в небо")
-    warn("[DUPE] zone=" .. zone:GetFullName() .. " | src=" .. srcZone:GetFullName())
-    local seen = snapshot(folder)
-    local placed = 0
-    local failed = 0
-    for i, e in ipairs(ana.flat) do
-        if State.stopFlag then
-            return false
-        end
-        if placed >= MAX_BLOCKS then
-            setStatus("Лимит " .. MAX_BLOCKS .. " блоков достигнут")
-            break
-        end
-        do
-            local skyCF = CFrame.new(zc.Position.X, 10000 + (i - 1) * 25, zc.Position.Z) * (e.worldCF - e.worldCF.Position)
-            local rel = zc:ToObjectSpace(skyCF)
-            local ok = pcall(function()
-                placeRF:InvokeServer(e.name, math.max(1, getBlockID(e.name)), zone, rel, true, true)
-            end)
-            if ok then
-                local t0 = os.clock()
-                while os.clock() - t0 < 0.45 do
-                    for _, b in ipairs(folder:GetChildren()) do
-                        if not seen[b] and b.Name == e.name and b:FindFirstChild("PPart") then
-                            seen[b] = true
-                            e.placedBlock = b
-                            break
-                        end
-                    end
-                    if e.placedBlock then
-                        break
-                    end
-                    task.wait(0.05)
-                end
-            end
-            if e.placedBlock then
-                placed = placed + 1
-            else
-                failed = failed + 1
-                if failed == 1 then
-                    warn("[DUPE] НЕ ВСТАЛ: " .. e.name .. " amt=" .. math.max(1, getBlockID(e.name))
-                        .. string.format(" rel=%.1f,%.1f,%.1f", rel.Position.X, rel.Position.Y, rel.Position.Z))
-                end
-            end
-            task.wait(BLOCK_DELAY)
-        end
-        if i % 10 == 0 or i == #ana.flat then
-            setStatus("Стройка: " .. i .. "/" .. #ana.flat .. (failed > 0 and " (не встало: " .. failed .. ")" or ""))
-        end
-    end
-    if placed == 0 then
-        setStatus("Ни один блок не встал — скинь warn [DUPE] НЕ ВСТАЛ из консоли")
-        return false
-    end
-    return true
-end
-
-local function phaseScale(ana)
-    local zone = getMyZone()
-    local srcZone = ana.srcZone
-    if not zone or not srcZone or not srcZone.Parent then
-        setStatus("Масштаб: нет зон — блоки остались в небе")
-        return false
-    end
-    local zc = zoneCFrame(zone)
-    local src = zoneCFrame(srcZone)
-    local done = 0
-    for i, e in ipairs(ana.flat) do
-        if State.stopFlag then
-            return false
-        end
-        local model = e.placedBlock
-        if model and model.Parent then
-            local pp = blockPPart(model)
-            if pp then
-                local targetCF = zc * src:ToObjectSpace(e.worldCF)
-                local dSize = (pp.Size - e.size).Magnitude
-                local dPos = (pp.Position - targetCF.Position).Magnitude
-                if dSize > 0.05 or dPos > 0.1 then
-                    scaleBlock(model, e.size, targetCF)
-                    done = done + 1
-                    task.wait(0.03)
-                end
-            end
-        end
-        if i % 25 == 0 then
-            setStatus("Масштаб: " .. i .. "/" .. #ana.flat)
-        end
-    end
-    setStatus("Масштаб: применено " .. done)
-    return true
-end
-
-local function phasePaint(ana)
-    local pairsList = {}
-    for _, e in ipairs(ana.flat) do
-        local model = e.placedBlock
-        if model and model.Parent then
-            local pp = blockPPart(model)
-            if pp and (pp.Color - e.color).Magnitude > 0.01 then
-                pairsList[#pairsList + 1] = { model, e.color }
-            end
-        end
-    end
-    if #pairsList == 0 then
-        setStatus("Краска: все цвета совпадают")
-        return true
-    end
-    local tool = getTool("PaintingTool")
-    if not tool then
-        setStatus("Нет PaintingTool")
-        return false
-    end
-    local rf = tool:FindFirstChild("RF") or tool:FindFirstChildWhichIsA("RemoteFunction")
-    if not rf then
-        return false
-    end
-    for i = 1, #pairsList, PAINT_BATCH do
-        if State.stopFlag then
-            return false
-        end
-        local batch = {}
-        for j = i, math.min(i + PAINT_BATCH - 1, #pairsList) do
-            batch[#batch + 1] = pairsList[j]
-        end
-        pcall(function()
-            rf:InvokeServer(batch)
-        end)
-        setStatus("Краска: " .. math.min(i + PAINT_BATCH - 1, #pairsList) .. "/" .. #pairsList)
-        task.wait(0.1)
-    end
-    return true
-end
-
-local function modelOf(e)
-    return e.placedBlock
-end
-
-local function phaseProps(ana)
-    local tool = getTool("PropertiesTool")
-    if not tool then
-        setStatus("Нет PropertiesTool")
-        return false
-    end
-    local rf = tool:FindFirstChild("SetPropertieRF") or tool:FindFirstChildWhichIsA("RemoteFunction")
-    if not rf then
-        return false
-    end
-    local transpGroups = {}
-    for _, e in ipairs(ana.flat) do
-        if e.transparency > 0.01 then
-            local model = modelOf(e)
-            if model and model.Parent then
-                local pp = blockPPart(model)
-                if pp and math.abs(pp.Transparency - e.transparency) > 0.01 then
-                    local key = tostring(math.floor(e.transparency * 100 + 0.5))
-                    transpGroups[key] = transpGroups[key] or {}
-                    table.insert(transpGroups[key], model)
-                end
-            end
-        end
-    end
-    for key, list in pairs(transpGroups) do
-        for i = 1, #list, TRANSP_BATCH do
-            if State.stopFlag then
-                return false
-            end
-            local batch = {}
-            for j = i, math.min(i + TRANSP_BATCH - 1, #list) do
-                batch[#batch + 1] = list[j]
-            end
-            pcall(function()
-                rf:InvokeServer("Transparency", batch, key)
-            end)
-            task.wait(0.05)
-        end
-    end
-    local ccOff, ccOn = {}, {}
-    for _, e in ipairs(ana.flat) do
-        local model = modelOf(e)
-        if model and model.Parent then
-            local pp = blockPPart(model)
-            if pp and pp.CanCollide ~= e.cancollide then
-                if e.cancollide then
-                    ccOn[#ccOn + 1] = model
-                else
-                    ccOff[#ccOff + 1] = model
-                end
-            end
-        end
-    end
-    for _, list in ipairs({ ccOff, ccOn }) do
-        for i = 1, #list, COLLISION_BATCH do
-            if State.stopFlag then
-                return false
-            end
-            local batch = {}
-            for j = i, math.min(i + COLLISION_BATCH - 1, #list) do
-                batch[#batch + 1] = list[j]
-            end
-            pcall(function()
-                rf:InvokeServer("Collision", batch)
-            end)
-            task.wait(0.05)
-        end
-    end
-    local unanchorList = {}
-    for _, e in ipairs(ana.flat) do
-        local model = modelOf(e)
-        if model and model.Parent and not e.anchored then
-            unanchorList[#unanchorList + 1] = model
-        end
-    end
-    for i = 1, #unanchorList, 50 do
-        local batch = {}
-        for j = i, math.min(i + 49, #unanchorList) do
-            batch[#batch + 1] = unanchorList[j]
-        end
-        pcall(function()
-            rf:InvokeServer("Anchored", batch, "false")
-        end)
-        for _, m in ipairs(batch) do
-            local pp = blockPPart(m)
-            if pp then
-                pcall(function()
-                    pp.Anchored = false
-                end)
-            end
-        end
-        task.wait(0.05)
-    end
-    local propCalls = 0
-    for _, e in ipairs(ana.flat) do
-        if State.stopFlag then
-            return false
-        end
-        local model = modelOf(e)
-        if model and model.Parent then
-            local pp = blockPPart(model)
-            if pp then
-                if e.castShadow == false and pp.CastShadow then
-                    propSet(model, "CastShadow", false)
-                    propCalls = propCalls + 1
-                end
-                if e.density then
-                    local cur = pp.CustomPhysicalProperties and pp.CustomPhysicalProperties.Density
-                    if cur and math.abs(cur - e.density) > 0.001 then
-                        propSet(model, "Density", tostring(e.density))
-                        propCalls = propCalls + 1
-                    end
-                end
-                for k, v in pairs(e.attrs) do
-                    local remoteName = NUM_PROP_REMOTE[k] or k
-                    local ok = pcall(function()
-                        rf:InvokeServer(remoteName, { model }, tostring(v))
-                    end)
-                    if ok then
-                        propCalls = propCalls + 1
-                    end
-                end
-            end
-        end
-    end
-    setStatus("Свойства: " .. propCalls .. " вызовов")
-    return true
-end
-
-local function findPortsOn(model, action)
-    local ports = {}
-    for _, d in ipairs(model:GetDescendants()) do
-        if d.Name == ("Bind" .. tostring(action)) or (d:IsA("StringValue") and d.Name == "ActionName" and d.Value == action) then
-            ports[#ports + 1] = d
-        end
-    end
-    if #ports == 0 then
-        ports[1] = model
-    end
-    return ports
-end
-
-local function phaseBinds(ana)
-    if #ana.binds == 0 then
-        setStatus("Механизмы: связей нет")
-        return true
-    end
-    local tool = getTool("BindTool")
-    if not tool then
-        setStatus("Нет BindTool")
-        return false
-    end
-    local rf = tool:FindFirstChild("RF") or tool:FindFirstChildWhichIsA("RemoteFunction")
-    if not rf then
-        return false
-    end
-    local done = 0
-    for _, bind in ipairs(ana.binds) do
-        if State.stopFlag then
-            return false
-        end
-        local ctrlEntry = nil
-        for _, e in ipairs(ana.flat) do
-            if e.model == bind.controller then
-                ctrlEntry = e
-                break
-            end
-        end
-        local myController = ctrlEntry and modelOf(ctrlEntry)
-        if myController and myController.Parent then
-            local acts, keys = {}, {}
-            local keyed = false
-            for action, ports in pairs(bind.actions) do
-                local myPorts = {}
-                for _, p in ipairs(ports) do
-                    local targetEntry = nil
-                    for _, e in ipairs(ana.flat) do
-                        if e.model == p.target then
-                            targetEntry = e
-                            break
-                        end
-                    end
-                    local targetModel = targetEntry and modelOf(targetEntry)
-                    if targetModel and targetModel.Parent then
-                        for _, mp in ipairs(findPortsOn(targetModel, action)) do
-                            myPorts[#myPorts + 1] = mp
-                        end
-                    end
-                end
-                if #myPorts > 0 then
-                    acts[action] = myPorts
-                    if bind.keys[action] then
-                        keys[action] = bind.keys[action]
-                        keyed = true
-                    end
-                end
-            end
-            local hasActs = false
-            for _ in pairs(acts) do
-                hasActs = true
-            end
-            if hasActs then
-                local ok
-                if keyed then
-                    ok = pcall(function()
-                        rf:InvokeServer(acts, { myController }, keys, false, bind.isSeat)
-                    end)
-                else
-                    ok = pcall(function()
-                        rf:InvokeServer(acts, { myController }, {}, false, false)
-                    end)
-                end
-                if ok then
-                    done = done + 1
-                end
-            end
-        end
-    end
-    setStatus("Механизмы: связано " .. done .. "/" .. #ana.binds)
-    return true
+    State.building = false
 end
 
 local function new(class, props, parent)
@@ -1447,7 +1709,7 @@ function rebuildMissing()
         buyB.MouseButton1Click:Connect(function()
             if State.busy then return end
             State.busy = true
-            State.stopFlag = false
+            State.stopBuild = false
             task.spawn(function()
                 local ok, err = pcall(buyMissingOne, m)
                 if not ok then
@@ -1606,7 +1868,7 @@ new("TextLabel", {
     ZIndex = 4,
 }, pageBuild)
 stopBtn2.MouseButton1Click:Connect(function()
-    State.stopFlag = true
+    State.stopBuild = true
     setStatus("СТОП: останавливаю...")
 end)
 
@@ -1675,7 +1937,7 @@ end
 local function runAsync(fn)
     task.spawn(function()
         setBusy(true)
-        State.stopFlag = false
+        State.stopBuild = false
         local ok, err = pcall(fn)
         if not ok then
             setStatus("Ошибка: " .. tostring(err))
@@ -1694,7 +1956,7 @@ analyzeBtn.MouseButton1Click:Connect(function()
     end
     runAsync(function()
         setStatus("Анализирую " .. selectedPlr.Name .. "...")
-        local ana = readBuild(selectedPlr)
+        local ana = analyzeBuild(selectedPlr.Name)
         if not ana or #ana.flat == 0 then
             setStatus("У игрока нет блоков или зона пуста")
             State.analysis = nil
@@ -1704,6 +1966,7 @@ analyzeBtn.MouseButton1Click:Connect(function()
             return
         end
         State.analysis = ana
+        State.analysisPlr = selectedPlr.Name
         State.missing = computeMissing(ana)
         rebuildMissing()
         render3D(selectedPlr.Name, ana)
@@ -1729,24 +1992,7 @@ dupeBtn.MouseButton1Click:Connect(function()
         return
     end
     runAsync(function()
-        local ana = State.analysis
-        State.missing = computeMissing(ana)
-        if #State.missing > 0 then
-            setStatus("Не хватает " .. #State.missing .. " видов блоков — докупи зелёными кнопками, ставлю что есть")
-        end
-        setStatus("Фаза: размещение")
-        if not phasePlace(ana) then
-            return
-        end
-        setStatus("Фаза: масштаб")
-        phaseScale(ana)
-        setStatus("Фаза: краска")
-        phasePaint(ana)
-        setStatus("Фаза: свойства")
-        phaseProps(ana)
-        setStatus("Фаза: механизмы")
-        phaseBinds(ana)
-        setStatus("КОПИРОВАНИЕ ГОТОВО!")
+        copyBuildMain(State.analysisPlr, "КОПИРОВАНИЕ ГОТОВО!")
     end)
 end)
 
@@ -1759,20 +2005,7 @@ buildBtn.MouseButton1Click:Connect(function()
         return
     end
     runAsync(function()
-        local ana = State.analysis
-        setStatus("Фаза: размещение")
-        if not phasePlace(ana) then
-            return
-        end
-        setStatus("Фаза: масштаб")
-        phaseScale(ana)
-        setStatus("Фаза: краска")
-        phasePaint(ana)
-        setStatus("Фаза: свойства")
-        phaseProps(ana)
-        setStatus("Фаза: механизмы")
-        phaseBinds(ana)
-        setStatus("БИЛД ГОТОВ!")
+        copyBuildMain(State.analysisPlr, "БИЛД ГОТОВ!")
     end)
 end)
 
@@ -1781,13 +2014,13 @@ clearBtn.MouseButton1Click:Connect(function()
         return
     end
     runAsync(function()
-        local n = clearMyZone(getBlocksFolder(LocalPlayer.Name))
+        local n = clearZone()
         setStatus("Удалено блоков: " .. n)
     end)
 end)
 
 stopBtn.MouseButton1Click:Connect(function()
-    State.stopFlag = true
+    State.stopBuild = true
     setStatus("СТОП: останавливаю...")
 end)
 
@@ -1802,7 +2035,7 @@ end)
 trackConn(antiAFK)
 
 getgenv().BABFT_DUPE_UNLOAD = function()
-    State.stopFlag = true
+    State.stopBuild = true
     for _, c in ipairs(State.conns) do
         pcall(function()
             c:Disconnect()
