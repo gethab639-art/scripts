@@ -12,7 +12,7 @@ local Backpack = player:WaitForChild("Backpack")
 local State = {
     building   = false,
     stopBuild  = false,
-    blockDelay = 0.25,
+    blockDelay = 0.08,
     copyProps  = true,
     copyMech   = true,
     buyMissing = true,
@@ -20,7 +20,10 @@ local State = {
     seen       = {},
     conns      = {},
 }
-local MAX_BLOCKS = 500
+local MAX_BLOCKS = 1000
+local BATCH_PAINT = 500
+local BATCH_COLLISION = 40
+local BATCH_TRANSP = 100
 local CONTROLLER_NAMES = {
     SwitchBig = true, Button = true, CarSeat = true, Switch = true,
     SensorBlock = true, RemoteController = true, PilotSeat = true,
@@ -219,7 +222,7 @@ local iconBtn = new("TextButton", {
     Size = UDim2.fromOffset(44, 44),
     Position = UDim2.new(0, 12, 0.35, 0),
     BackgroundColor3 = THEME.Panel,
-    Text = "🌊",
+    Text = "\u{1F30A}",
     TextSize = 18,
     TextColor3 = THEME.Text,
     Font = Enum.Font.GothamBold,
@@ -280,7 +283,7 @@ new("TextLabel", {
     Size = UDim2.new(0, 220, 1, 0),
     Position = UDim2.new(0, 36, 0, 0),
     BackgroundTransparency = 1,
-    Text = "BABFT STUDIO",
+    Text = "BABFT STUDIO TURBO",
     TextColor3 = THEME.Text,
     TextSize = 14,
     Font = Enum.Font.GothamBold,
@@ -365,8 +368,8 @@ local function mkTabBtn(txt, xFrac, tabName)
     tabBtns[tabName] = b
     return b
 end
-mkTabBtn("АНАЛИЗ", 0, "analyze")
-mkTabBtn("БИЛД", 0.5, "build")
+mkTabBtn("📊 АНАЛИЗ", 0, "analyze")
+mkTabBtn("🛠️ БИЛД", 0.5, "build")
 local function selectTab(name)
     for tabName, btn in pairs(tabBtns) do
         local active = (tabName == name)
@@ -1317,10 +1320,10 @@ local function phasePaint(entries)
         end
     end
     local done = 0
-    for i = 1, #pairsList, 100 do
+    for i = 1, #pairsList, BATCH_PAINT do
         if State.stopBuild then break end
         local chunk = {}
-        for j = i, math.min(i + 99, #pairsList) do
+        for j = i, math.min(i + BATCH_PAINT - 1, #pairsList) do
             chunk[#chunk + 1] = pairsList[j]
         end
         pcall(function() paintRF:InvokeServer(chunk) end)
@@ -1390,9 +1393,9 @@ local function phaseProps(entries)
     for _, key in ipairs(tOrder) do
         if State.stopBuild then break end
         local g = tGroups[key]
-        for i = 1, #g, 100 do
+        for i = 1, #g, BATCH_TRANSP do
             local chunk = {}
-            for j = i, math.min(i + 99, #g) do
+            for j = i, math.min(i + BATCH_TRANSP - 1, #g) do
                 chunk[#chunk + 1] = g[j].placed
             end
             pcall(function() propRF:InvokeServer("Transparency", chunk, key) end)
@@ -1504,10 +1507,10 @@ local function phaseCollision(entries)
     end
     local n = 0
     for _, list in ipairs({ ccOff, ccOn }) do
-        for i = 1, #list, 40 do
+        for i = 1, #list, BATCH_COLLISION do
             if State.stopBuild then break end
             local chunk = {}
-            for j = i, math.min(i + 39, #list) do
+            for j = i, math.min(i + BATCH_COLLISION - 1, #list) do
                 chunk[#chunk + 1] = list[j]
             end
             pcall(function() propRF:InvokeServer("Collision", chunk) end)
@@ -1554,6 +1557,10 @@ local function phaseBinds(entries)
         end
     end
     local done = 0
+    local totalWithBinds = 0
+    for _, e in ipairs(entries) do
+        if #e.binds > 0 then totalWithBinds = totalWithBinds + 1 end
+    end
     for _, entry in ipairs(entries) do
         if State.stopBuild then break end
         local ctrl = entry.placed
@@ -1600,7 +1607,11 @@ local function phaseBinds(entries)
                 end)
                 ok = ok or ok2
             end
-            if ok then done = done + 1 end
+            if ok then
+                done = done + 1
+                setStatus("Бинды: " .. done .. "/" .. totalWithBinds)
+            end
+            task.wait(0.05)
         end
     end
     return done
@@ -1635,6 +1646,17 @@ local function planMissing(entries)
     return owned, missing
 end
 local function phaseBuy(missing)
+    if not State.buyMissing or next(missing) == nil then return {} end
+    local still = {}
+    local i = 0
+    local total = 0
+    for _ in pairs(missing) do total = total + 1 end
+    for name, cnt in pairs(missing) do
+        i = i + 1
+        if State.stopBuild then break end
+        setStatus("Покупаю " .. name .. " x" .. cnt .. " (" .. i .. "/" .. total .. ")")
+        local before = getBlockAmount(name)
+        if before < cntlocal function phaseBuy(missing)
     if not State.buyMissing or next(missing) == nil then return {} end
     local still = {}
     local i = 0
@@ -1766,339 +1788,3 @@ local function copyBuild(plrName)
         end
         State.building = false
     end)
-end
-local colL = new("Frame", {
-    Size = UDim2.new(0.5, -6, 1, -36),
-    BackgroundTransparency = 1,
-    ZIndex = 10,
-}, pageBuild)
-local colR = new("Frame", {
-    Size = UDim2.new(0.5, -6, 1, -36),
-    Position = UDim2.new(0.5, 6, 0, 0),
-    BackgroundTransparency = 1,
-    ZIndex = 5,
-}, pageBuild)
-local function mkSectionHead(txt, yPos, parent)
-    new("TextLabel", {
-        Size = UDim2.new(1, 0, 0, 14),
-        Position = UDim2.new(0, 0, 0, yPos),
-        BackgroundTransparency = 1,
-        Text = txt,
-        TextColor3 = THEME.Dim,
-        TextSize = 10,
-        Font = Enum.Font.GothamBold,
-        TextXAlignment = Enum.TextXAlignment.Left,
-    }, parent)
-    new("Frame", {
-        Size = UDim2.new(1, 0, 0, 1),
-        Position = UDim2.new(0, 0, 0, yPos + 14),
-        BackgroundColor3 = THEME.Outline,
-        BackgroundTransparency = 0.4,
-        BorderSizePixel = 0,
-    }, parent)
-    return yPos + 20
-end
-local function mkButton(txt, yPos, h, parent, cb, isPrimary)
-    local b = new("TextButton", {
-        Size = UDim2.new(1, 0, 0, h or 26),
-        Position = UDim2.new(0, 0, 0, yPos),
-        BackgroundColor3 = isPrimary and THEME.Accent or THEME.Panel,
-        Text = txt,
-        TextColor3 = isPrimary and THEME.Bg or THEME.Text,
-        TextSize = 12,
-        Font = Enum.Font.GothamBold,
-        BorderSizePixel = 0,
-        AutoButtonColor = true,
-        ClipsDescendants = true,
-    }, parent)
-    corner(b, 8)
-    if isPrimary then gradient(b, THEME.Accent, THEME.Accent2, 0) end
-    trackConn(b.MouseButton1Click:Connect(cb))
-    return b
-end
-local function mkToggle(txt, yPos, parent, getF, setF)
-    local row = new("Frame", {
-        Size = UDim2.new(1, 0, 0, 24),
-        Position = UDim2.new(0, 0, 0, yPos),
-        BackgroundTransparency = 1,
-    }, parent)
-    new("TextLabel", {
-        Size = UDim2.new(1, -50, 1, 0),
-        BackgroundTransparency = 1,
-        Text = txt,
-        TextColor3 = THEME.Text,
-        TextSize = 11,
-        Font = Enum.Font.Gotham,
-        TextXAlignment = Enum.TextXAlignment.Left,
-        TextTruncate = Enum.TextTruncate.AtEnd,
-    }, row)
-    local pill = new("TextButton", {
-        Size = UDim2.new(0, 40, 0, 18),
-        Position = UDim2.new(1, -44, 0.5, -9),
-        BackgroundColor3 = getF() and THEME.Accent or THEME.Outline,
-        Text = "",
-        BorderSizePixel = 0,
-        AutoButtonColor = false,
-    }, row)
-    corner(pill, 9)
-    local knob = new("Frame", {
-        Size = UDim2.new(0, 14, 0, 14),
-        Position = getF() and UDim2.new(1, -17, 0.5, -7) or UDim2.new(0, 3, 0.5, -7),
-        BackgroundColor3 = THEME.Text,
-        BorderSizePixel = 0,
-    }, pill)
-    corner(knob, 7)
-    trackConn(pill.MouseButton1Click:Connect(function()
-        setF(not getF())
-        pill.BackgroundColor3 = getF() and THEME.Accent or THEME.Outline
-        knob.Position = getF() and UDim2.new(1, -17, 0.5, -7) or UDim2.new(0, 3, 0.5, -7)
-    end))
-    return row
-end
-local function mkSlider(txt, yPos, parent, minV, maxV, getF, setF)
-    local row = new("Frame", {
-        Size = UDim2.new(1, 0, 0, 30),
-        Position = UDim2.new(0, 0, 0, yPos),
-        BackgroundTransparency = 1,
-    }, parent)
-    local lbl = new("TextLabel", {
-        Size = UDim2.new(1, 0, 0, 13),
-        BackgroundTransparency = 1,
-        Text = txt .. ": " .. string.format("%.2f", getF()),
-        TextColor3 = THEME.Dim,
-        TextSize = 11,
-        Font = Enum.Font.Gotham,
-        TextXAlignment = Enum.TextXAlignment.Left,
-    }, row)
-    local bar = new("Frame", {
-        Size = UDim2.new(1, 0, 0, 8),
-        Position = UDim2.new(0, 0, 0, 18),
-        BackgroundColor3 = THEME.Outline,
-        BorderSizePixel = 0,
-    }, row)
-    corner(bar, 4)
-    local fillW = (getF() - minV) / (maxV - minV)
-    local fill = new("Frame", {
-        Size = UDim2.new(math.clamp(fillW, 0, 1), 0, 1, 0),
-        BackgroundColor3 = THEME.Accent,
-        BorderSizePixel = 0,
-    }, bar)
-    corner(fill, 4)
-    local dragging = false
-    local function upd(x)
-        local rel = math.clamp((x - bar.AbsolutePosition.X) / bar.AbsoluteSize.X, 0, 1)
-        local v = minV + (maxV - minV) * rel
-        setF(v)
-        fill.Size = UDim2.new(rel, 0, 1, 0)
-        lbl.Text = txt .. ": " .. string.format("%.2f", v)
-    end
-    trackConn(bar.InputBegan:Connect(function(i)
-        if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
-            dragging = true
-            upd(i.Position.X)
-        end
-    end))
-    trackConn(UserInput.InputEnded:Connect(function(i)
-        if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
-            dragging = false
-        end
-    end))
-    trackConn(UserInput.InputChanged:Connect(function(i)
-        if dragging and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
-            upd(i.Position.X)
-        end
-    end))
-    return row
-end
-local function mkDropdown(txt, yPos, parent)
-    local head = new("TextButton", {
-        Size = UDim2.new(1, 0, 0, 26),
-        Position = UDim2.new(0, 0, 0, yPos),
-        BackgroundColor3 = THEME.Panel,
-        Text = txt,
-        TextColor3 = THEME.Text,
-        TextSize = 12,
-        Font = Enum.Font.GothamBold,
-        BorderSizePixel = 0,
-        AutoButtonColor = true,
-        TextXAlignment = Enum.TextXAlignment.Left,
-        ZIndex = 14,
-    }, parent)
-    corner(head, 8)
-    stroke(head, THEME.Outline, 0.3, 1)
-    new("UIPadding", { PaddingLeft = UDim.new(0, 10) }, head)
-    local open = false
-    local list = new("ScrollingFrame", {
-        Size = UDim2.new(1, 0, 0, 0),
-        Position = UDim2.new(0, 0, 0, yPos + 28),
-        BackgroundColor3 = THEME.Main,
-        BorderSizePixel = 0,
-        Visible = false,
-        ScrollBarThickness = 3,
-        ScrollBarImageColor3 = THEME.Accent,
-        CanvasSize = UDim2.new(0, 0, 0, 0),
-        AutomaticCanvasSize = Enum.AutomaticSize.Y,
-        ZIndex = 15,
-    }, parent)
-    corner(list, 8)
-    new("UIListLayout", { Padding = UDim.new(0, 2) }, list)
-    local opts = {}
-    local chosen = nil
-    local function rebuild()
-        for _, c in ipairs(list:GetChildren()) do
-            if c:IsA("TextButton") then c:Destroy() end
-        end
-        for _, o in ipairs(opts) do
-            local ob = new("TextButton", {
-                Size = UDim2.new(1, -6, 0, 22),
-                BackgroundColor3 = (o == chosen) and THEME.Accent or THEME.Bg,
-                Text = o,
-                TextColor3 = (o == chosen) and THEME.Bg or THEME.Text,
-                TextSize = 11,
-                Font = Enum.Font.Gotham,
-                BorderSizePixel = 0,
-                TextXAlignment = Enum.TextXAlignment.Left,
-                ZIndex = 16,
-            }, list)
-            corner(ob, 5)
-            new("UIPadding", { PaddingLeft = UDim.new(0, 8) }, ob)
-            trackConn(ob.MouseButton1Click:Connect(function()
-                chosen = o
-                head.Text = txt .. ": " .. o
-                list.Visible = false
-                open = false
-                list.Size = UDim2.new(1, 0, 0, 0)
-            end))
-        end
-    end
-    trackConn(head.MouseButton1Click:Connect(function()
-        open = not open
-        list.Visible = open
-        if open then
-            rebuild()
-            local n = #opts
-            list.Size = UDim2.new(1, 0, 0, math.min(n, 5) * 24 + 4)
-        else
-            list.Size = UDim2.new(1, 0, 0, 0)
-        end
-    end))
-    return {
-        setOptions = function(o)
-            opts = o
-            if open then rebuild() end
-        end,
-        get = function() return chosen end,
-    }
-end
-local ySecL = mkSectionHead("КОПИРОВАНИЕ", 0, colL)
-local dd = mkDropdown("Игрок", ySecL, colL)
-local y = ySecL + 36
-mkButton("КОПИРОВАТЬ БИЛД", y, 28, colL, function()
-    local sel = dd.get()
-    if not sel then
-        setStatus("Выбери игрока в списке!", THEME.Danger)
-        return
-    end
-    copyBuild(sel)
-end, true)
-y = y + 32
-mkButton("ЛУЧШИЙ БИЛД", y, 28, colL, function()
-    local list = listBuilders()
-    if #list == 0 then
-        setStatus("Никто не строил", THEME.Danger)
-        return
-    end
-    dd.setOptions(list)
-    copyBuild(list[1])
-end)
-y = y + 32
-mkButton("ОЧИСТИТЬ МОЮ ЗОНУ", y, 24, colL, function()
-    if State.building then return end
-    State.stopBuild = false
-    setStatus("Чищу зону...")
-    task.spawn(function()
-        local n = clearZone()
-        setStatus("Удалено блоков: " .. n, THEME.Ok)
-    end)
-end)
-y = y + 28
-mkButton("СТОП", y, 24, colL, function()
-    State.stopBuild = true
-    setStatus("Останавливаю...", THEME.Danger)
-end)
-local ySecR = mkSectionHead("НАСТРОЙКИ", 0, colR)
-mkToggle("Свойства (отвертка)", ySecR + 2, colR,
-    function() return State.copyProps end,
-    function(v) State.copyProps = v end)
-mkToggle("Механизмы (поршни/моторы)", ySecR + 28, colR,
-    function() return State.copyMech end,
-    function(v) State.copyMech = v end)
-mkToggle("Покупать недостающие блоки", ySecR + 54, colR,
-    function() return State.buyMissing end,
-    function(v) State.buyMissing = v end)
-mkToggle("Заменять блоки, которых нет", ySecR + 80, colR,
-    function() return State.replaceBlocks end,
-    function(v) State.replaceBlocks = v end)
-mkSlider("Задержка блока", ySecR + 108, colR, 0.05, 1.0,
-    function() return State.blockDelay end,
-    function(v) State.blockDelay = v end)
-local statusLabel = new("TextLabel", {
-    Size = UDim2.new(1, 0, 0, 28),
-    Position = UDim2.new(0, 0, 1, -30),
-    BackgroundColor3 = THEME.Panel,
-    Text = "Готов",
-    TextColor3 = THEME.Text,
-    TextSize = 11,
-    Font = Enum.Font.Gotham,
-    BorderSizePixel = 0,
-    TextWrapped = true,
-}, pageBuild)
-corner(statusLabel, 8)
-State.statusLabel = statusLabel
-local function refreshBuildPlayers()
-    local list = listBuilders()
-    dd.setOptions(list)
-end
-trackConn(tabBtns.build.MouseButton1Click:Connect(function()
-    pcall(refreshBuildPlayers)
-end))
-trackConn(Players.PlayerAdded:Connect(function()
-    task.wait(1)
-    pcall(refreshOptions)
-    pcall(refreshBuildPlayers)
-end))
-trackConn(Players.PlayerRemoving:Connect(function(plr)
-    task.wait(1)
-    pcall(refreshOptions)
-    pcall(refreshBuildPlayers)
-    if nameLabel.Text == plr.Name then
-        nameLabel.Text = "Выбери игрока"
-        baseSwatch.BackgroundColor3 = THEME.Accent
-        clearViewport()
-        clearTypeList()
-        if curAnalyzed == plr.Name then
-            curAnalyzed = nil
-            curFolder = nil
-            clearLive()
-        end
-    end
-end))
-getgenv().BABFT_STUDIO_UNLOAD = function()
-    State.stopBuild = true
-    clearLive()
-    for _, c in ipairs(conns) do
-        pcall(function() c:Disconnect() end)
-    end
-    conns = {}
-    pcall(function() gui:Destroy() end)
-    getgenv().BABFT_STUDIO_UNLOAD = nil
-    warn("[STUDIO] выгружен")
-end
-task.spawn(function()
-    task.wait(0.3)
-    pcall(refreshOptions)
-    pcall(refreshBuildPlayers)
-end)
-selectTab("analyze")
-win.Visible = true
-warn("[STUDIO] BABFT STUDIO загружен " .. os.date("%H:%M:%S"))
