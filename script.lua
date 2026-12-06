@@ -175,6 +175,28 @@ local function findToolAnywhere(name)
     end
     return nil
 end
+local function repickTool(t)
+    local char = LocalPlayer.Character
+    if not char or not t then return false end
+    if t.Parent == char then return true end
+    if t.Parent == RS_BUILDING_PARTS then return false end
+    local backpack = LocalPlayer:FindFirstChild("Backpack")
+    if not backpack then return false end
+    local ok = false
+    pcall(function()
+        t.Parent = backpack
+        task.wait()
+        t.Parent = char
+        ok = true
+    end)
+    local t0 = os.clock()
+    while os.clock() - t0 < 0.5 do
+        if t.Parent == char then return true end
+        task.wait(0.03)
+    end
+    return t.Parent == char
+end
+
 local function getTool(name)
     local t = findToolAnywhere(name)
     if not t then
@@ -182,19 +204,26 @@ local function getTool(name)
         return nil
     end
     local char = LocalPlayer.Character
-    if char and t.Parent ~= char and t.Parent ~= RS_BUILDING_PARTS then
-        pcall(function()
-            local hum = char:FindFirstChildOfClass("Humanoid")
-            if hum then hum:EquipTool(t) end
-        end)
-        local t0 = os.clock()
-        while os.clock() - t0 < 1 do
-            char = LocalPlayer.Character
-            if char and t.Parent == char then break end
-            task.wait(0.05)
+    if char and t.Parent ~= char then
+        if not repickTool(t) then
+            pcall(function()
+                local hum = char:FindFirstChildOfClass("Humanoid")
+                if hum then hum:EquipTool(t) end
+            end)
+            local t0 = os.clock()
+            while os.clock() - t0 < 1 do
+                char = LocalPlayer.Character
+                if char and t.Parent == char then break end
+                task.wait(0.05)
+            end
         end
     end
     return t
+end
+
+local function toolRF(tool, rfName)
+    if not tool then return nil end
+    return tool:FindFirstChild(rfName or "RF") or tool:FindFirstChildWhichIsA("RemoteFunction")
 end
 
 local function snapshot(folder)
@@ -476,16 +505,19 @@ local function forceAnchor(models)
     return done
 end
 
-local function placeBlock(name, zone, relCF, anchored, worldCF, secCF)
-    local tool = getTool("BuildingTool")
-    if not tool then
-        warnOnce("noBT", "BuildingTool недоступен — ставка блоков невозможна")
-        return false
-    end
-    local rf = tool:FindFirstChild("RF") or tool:FindFirstChildWhichIsA("RemoteFunction")
+local function placeBlock(name, zone, relCF, anchored, worldCF, secCF, rfHint)
+    local rf = rfHint
     if not rf then
-        warnOnce("noBT_RF", "нет RF у BuildingTool — ставка блоков невозможна")
-        return false
+        local tool = getTool("BuildingTool")
+        if not tool then
+            warnOnce("noBT", "BuildingTool недоступен — ставка блоков невозможна")
+            return false
+        end
+        rf = toolRF(tool)
+        if not rf then
+            warnOnce("noBT_RF", "нет RF у BuildingTool — ставка блоков невозможна")
+            return false
+        end
     end
     if TWO_PART[name] then
         return pcall(function()
@@ -878,15 +910,19 @@ local function pistonDupe(ana)
                             warnOnce("noWoodCF", "нет woodCF — блоки на башню не ставятся")
                         end
                         if woodCF then
-                            task.spawn(function()
-                                pcall(function()
-                                    local rf = getTool("BuildingTool")
-                                    rf = rf and (rf:FindFirstChild("RF") or rf:FindFirstChildWhichIsA("RemoteFunction"))
-                                    if rf then
-                                        rf:InvokeServer(miss.name, getBlockID(miss.name), wood, relCF, false, woodCF * relCF, false)
-                                    end
+                            local towerRF = DupeState.buildRF
+                            if not towerRF or not towerRF.Parent then
+                                local bt = getTool("BuildingTool")
+                                towerRF = toolRF(bt)
+                                DupeState.buildRF = towerRF
+                            end
+                            if towerRF then
+                                task.spawn(function()
+                                    pcall(function()
+                                        towerRF:InvokeServer(miss.name, getBlockID(miss.name), wood, relCF, false, woodCF * relCF, false)
+                                    end)
                                 end)
-                            end)
+                            end
                         end
                     end
                     local got = {}
@@ -1105,7 +1141,7 @@ local function infDupe(ana)
             setStatus("INF " .. miss.name .. ": готово, есть " .. getRealBlockCount(miss.name) .. "/" .. targets .. " (скейлов " .. got .. ")")
         end
     end
-    setStatus("INF дюп завершён. Жми КОПИРОВАТЬ БИЛД")
+    setStatus("INF дюп завершён. Жми НАЧАТЬ БИЛД")
     return true
 end
 
@@ -1150,27 +1186,37 @@ local function phasePlace(ana)
             placed = placed + 1
         else
             local rel = zc:ToObjectSpace(e.worldCF)
-            local ok = placeBlock(e.name, zone, rel, true, e.worldCF)
-            if ok then
+            local found = nil
+            for attempt = 1, 2 do
+                local tool = getTool("BuildingTool")
+                local rf = toolRF(tool)
+                if not rf then
+                    break
+                end
                 local before = snapshot(folder)
-                local t0 = os.clock()
-                local found = nil
-                while os.clock() - t0 < 0.45 do
-                    for _, b in ipairs(findNewBlocks(folder, before)) do
-                        if b.Name == e.name and not found then
-                            found = b
+                local ok = placeBlock(e.name, zone, rel, true, e.worldCF, nil, rf)
+                if ok then
+                    local t0 = os.clock()
+                    while os.clock() - t0 < 0.45 do
+                        for _, b in ipairs(findNewBlocks(folder, before)) do
+                            if b.Name == e.name and not found then
+                                found = b
+                            end
                         end
+                        if found then
+                            break
+                        end
+                        task.wait()
                     end
-                    if found then
-                        break
-                    end
-                    task.wait()
                 end
                 if found then
-                    e.placedBlock = found
+                    break
                 end
-                placed = placed + 1
             end
+            if found then
+                e.placedBlock = found
+            end
+            placed = placed + 1
             task.wait(BLOCK_DELAY)
         end
         if i % 10 == 0 or i == #ana.flat then
@@ -1743,7 +1789,7 @@ local dropList = new("ScrollingFrame", {
     Position = UDim2.new(0, 0, 0, 36),
     BackgroundColor3 = THEME.Card,
     BorderSizePixel = 0,
-    ScrollBarThickness = 3,
+    ScrollBarThickness = 6,
     ScrollBarImageColor3 = THEME.Accent,
     CanvasSize = UDim2.new(0, 0, 0, 0),
     AutomaticCanvasSize = Enum.AutomaticSize.Y,
@@ -1751,6 +1797,7 @@ local dropList = new("ScrollingFrame", {
     ZIndex = 6,
 }, selFrame)
 corner(8, dropList)
+new("UIListLayout", { Padding = UDim.new(0, 3), SortOrder = Enum.SortOrder.LayoutOrder }, dropList)
 local dropOpen = false
 local function refreshDrop()
     for _, c in ipairs(dropList:GetChildren()) do
@@ -1798,7 +1845,7 @@ selBtn.MouseButton1Click:Connect(function()
     if dropOpen then
         refreshDrop()
         local rows = #Players:GetPlayers() - 1
-        local h = math.min(rows * 28 + 6, 120)
+        local h = math.min(rows * 29 + 8, 190)
         selFrame.ZIndex = 20
         dropList.ZIndex = 21
         dropList.Visible = true
@@ -2417,22 +2464,6 @@ dupeBtn.MouseButton1Click:Connect(function()
     end)
 end)
 
-dupeBtn2.MouseButton1Click:Connect(function()
-    if State.busy then
-        return
-    end
-    if not State.analysis then
-        setStatus("Сначала сделай АНАЛИЗ")
-        return
-    end
-    runAsync(function()
-        local ok = pistonDupe(State.analysis)
-        if ok then
-            placeDupedBlocks(State.analysis)
-        end
-    end)
-end)
-
 buildBtn.MouseButton1Click:Connect(function()
     if State.busy then
         return
@@ -2456,6 +2487,22 @@ buildBtn.MouseButton1Click:Connect(function()
         setStatus("Фаза: механизмы")
         phaseBinds(ana)
         setStatus("БИЛД ГОТОВ!")
+    end)
+end)
+
+dupeBtn2.MouseButton1Click:Connect(function()
+    if State.busy then
+        return
+    end
+    if not State.analysis then
+        setStatus("Сначала сделай АНАЛИЗ")
+        return
+    end
+    runAsync(function()
+        local ok = pistonDupe(State.analysis)
+        if ok then
+            placeDupedBlocks(State.analysis)
+        end
     end)
 end)
 
