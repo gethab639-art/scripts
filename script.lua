@@ -1487,35 +1487,54 @@ local gui = new("ScreenGui", {
 }, (gethui and gethui()) or game:GetService("CoreGui"))
 State.gui = gui
 
+local function getScreenSize()
+    local s = Vector2.new(1280, 720)
+    pcall(function()
+        local vp = Workspace.CurrentCamera and Workspace.CurrentCamera.ViewportSize
+        if vp then s = Vector2.new(vp.X, vp.Y) end
+    end)
+    return s
+end
+
 local function dragify(frame, holder)
+    holder = holder or frame
     local dragging = false
+    local moved = false
+    local accX, accY = 0, 0
     holder.InputBegan:Connect(function(input)
         if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
             dragging = true
+            moved = false
+            accX, accY = 0, 0
         end
+    end)
+    UserInput.InputChanged:Connect(function(input)
+        if not dragging then return end
+        if input.UserInputType ~= Enum.UserInputType.MouseMovement and input.UserInputType ~= Enum.UserInputType.Touch then return end
+        accX = accX + input.Delta.X
+        accY = accY + input.Delta.Y
+        if math.abs(accX) + math.abs(accY) > 8 then moved = true end
+        local vp = gui.AbsoluteSize
+        if vp.X < 2 or vp.Y < 2 then vp = getScreenSize() end
+        local inset = 0
+        pcall(function() inset = GuiService:GetGuiInset().Y end)
+        local nx = math.clamp(frame.AbsolutePosition.X + input.Delta.X, 0, math.max(0, vp.X - frame.AbsoluteSize.X))
+        local ny = math.clamp(frame.AbsolutePosition.Y + input.Delta.Y, inset, math.max(0, vp.Y - frame.AbsoluteSize.Y))
+        frame.Position = UDim2.new(0, nx, 0, ny)
     end)
     UserInput.InputEnded:Connect(function(input)
         if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
             dragging = false
         end
     end)
-    UserInput.InputChanged:Connect(function(input)
-        if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
-            local vp = gui.AbsoluteSize
-            local inset = GuiService:GetGuiInset().Y
-            local nx = math.clamp(frame.AbsolutePosition.X + input.Delta.X, 0, math.max(0, vp.X - frame.AbsoluteSize.X))
-            local ny = math.clamp(frame.AbsolutePosition.Y + input.Delta.Y, inset, math.max(0, vp.Y - frame.AbsoluteSize.Y))
-            frame.Position = UDim2.new(0, nx, 0, ny)
-        end
-    end)
+    return { moved = function() return moved end }
 end
 
-local btnSize = 46
 local openBtn = new("TextButton", {
     Name = "OpenBtn",
-    Size = UDim2.new(0, btnSize, 0, btnSize),
-    Position = UDim2.new(0, 8, 0.5, -btnSize / 2),
-    BackgroundColor3 = Color3.fromRGB(10, 10, 10),
+    Size = UDim2.new(0, 44, 0, 44),
+    Position = UDim2.new(0, 12, 0.35, 0),
+    BackgroundColor3 = Color3.fromRGB(12, 12, 14),
     Text = "🌊",
     TextColor3 = THEME.Accent,
     Font = THEME.FontBold,
@@ -1523,85 +1542,179 @@ local openBtn = new("TextButton", {
     AutoButtonColor = true,
     ZIndex = 5,
 }, gui)
-corner(8, openBtn)
-new("UIStroke", { Color = THEME.AccentDim, Thickness = 2 }, openBtn)
+corner(10, openBtn)
+new("UIStroke", { Color = THEME.Accent, Transparency = 0.25, Thickness = 1.5 }, openBtn)
 new("UIGradient", {
-    Color = ColorSequence.new(Color3.fromRGB(72, 52, 160), Color3.fromRGB(28, 26, 48)),
+    Color = ColorSequence.new(Color3.fromRGB(214, 128, 28), Color3.fromRGB(60, 34, 8)),
     Rotation = 90,
 }, openBtn)
-dragify(openBtn, openBtn)
+local openDrag = dragify(openBtn, openBtn)
+
+local scr0 = getScreenSize()
+local WIN_W = math.min(560, math.floor(scr0.X * 0.94))
+local WIN_H = math.min(540, math.floor(scr0.Y * 0.85))
+if WIN_W < 320 then WIN_W = 320 end
+if WIN_H < 340 then WIN_H = 340 end
 
 local win = new("Frame", {
     Name = "MainWindow",
-    Size = UDim2.new(0, 340, 0, 460),
-    Position = UDim2.new(0.5, -170, 0.5, -230),
-    BackgroundColor3 = THEME.Bg,
-    Visible = false,
+    Size = UDim2.new(0, WIN_W, 0, WIN_H),
+    Position = UDim2.new(0.5, -WIN_W / 2, 0.5, -WIN_H / 2),
+    BackgroundColor3 = Color3.fromRGB(10, 10, 12),
+    BorderSizePixel = 0,
     ClipsDescendants = true,
+    Active = true,
+    Visible = true,
     ZIndex = 2,
 }, gui)
-corner(10, win)
-new("UIStroke", { Color = THEME.CardLine, Thickness = 1 }, win)
-dragify(win, win)
-openBtn.MouseButton1Click:Connect(function()
-    win.Visible = not win.Visible
-end)
+corner(12, win)
+new("UIStroke", { Color = THEME.Accent, Transparency = 0.2, Thickness = 1.5 }, win)
 
 local topBar = new("Frame", {
-    Size = UDim2.new(1, 0, 0, 34),
-    BackgroundColor3 = THEME.Main,
+    Size = UDim2.new(1, 0, 0, 36),
+    BackgroundColor3 = Color3.fromRGB(18, 18, 20),
+    BorderSizePixel = 0,
     ZIndex = 3,
 }, win)
-corner(10, topBar)
+corner(12, topBar)
 new("Frame", {
-    Size = UDim2.new(1, 0, 0, 10),
-    Position = UDim2.new(0, 0, 1, -10),
-    BackgroundColor3 = THEME.Main,
+    Size = UDim2.new(1, 0, 0, 12),
+    Position = UDim2.new(0, 0, 1, -12),
+    BackgroundColor3 = Color3.fromRGB(18, 18, 20),
     BorderSizePixel = 0,
     ZIndex = 3,
 }, topBar)
+new("Frame", {
+    Size = UDim2.new(1, -20, 0, 2),
+    Position = UDim2.new(0, 10, 1, -3),
+    BackgroundColor3 = THEME.Accent,
+    BackgroundTransparency = 0.35,
+    BorderSizePixel = 0,
+    ZIndex = 4,
+}, topBar)
 new("TextLabel", {
-    Size = UDim2.new(1, -70, 1, 0),
-    Position = UDim2.new(0, 12, 0, 0),
+    Size = UDim2.new(0, 22, 1, 0),
+    Position = UDim2.new(0, 10, 0, 0),
+    BackgroundTransparency = 1,
+    Text = "🌊",
+    TextSize = 15,
+    TextColor3 = THEME.Text,
+    Font = THEME.FontBold,
+    TextXAlignment = Enum.TextXAlignment.Left,
+    ZIndex = 4,
+}, topBar)
+new("TextLabel", {
+    Size = UDim2.new(1, -230, 1, 0),
+    Position = UDim2.new(0, 34, 0, 0),
     BackgroundTransparency = 1,
     Text = "BABFT DUPE + BUILD",
     TextColor3 = THEME.Accent,
     Font = THEME.FontBold,
     TextSize = 13,
     TextXAlignment = Enum.TextXAlignment.Left,
+    TextTruncate = Enum.TextTruncate.AtEnd,
+    ZIndex = 4,
+}, topBar)
+local goldLbl = new("TextLabel", {
+    Size = UDim2.new(0, 90, 1, 0),
+    Position = UDim2.new(1, -140, 0, 0),
+    BackgroundTransparency = 1,
+    Text = "💰 -",
+    TextColor3 = Color3.fromRGB(255, 200, 70),
+    Font = THEME.FontBold,
+    TextSize = 11,
+    TextXAlignment = Enum.TextXAlignment.Right,
     ZIndex = 4,
 }, topBar)
 local minBtn = new("TextButton", {
-    Size = UDim2.new(0, 26, 0, 26),
-    Position = UDim2.new(1, -32, 0, 4),
-    BackgroundColor3 = THEME.Card,
+    Size = UDim2.new(0, 26, 0, 24),
+    Position = UDim2.new(1, -54, 0, 6),
+    BackgroundColor3 = THEME.CardLine,
     Text = "—",
     TextColor3 = THEME.Text,
     Font = THEME.FontBold,
-    TextSize = 14,
+    TextSize = 13,
     ZIndex = 4,
 }, topBar)
-corner(6, minBtn)
-minBtn.MouseButton1Click:Connect(function()
+corner(7, minBtn)
+local closeBtn = new("TextButton", {
+    Size = UDim2.new(0, 26, 0, 24),
+    Position = UDim2.new(1, -30, 0, 6),
+    BackgroundColor3 = THEME.Bad,
+    Text = "X",
+    TextColor3 = THEME.Text,
+    Font = THEME.FontBold,
+    TextSize = 12,
+    ZIndex = 4,
+}, topBar)
+corner(7, closeBtn)
+closeBtn.MouseButton1Click:Connect(function()
     win.Visible = false
 end)
+dragify(win, topBar)
 
-local body = new("Frame", {
-    Size = UDim2.new(1, -16, 1, -56),
-    Position = UDim2.new(0, 8, 0, 42),
+trackConn(UserInput.InputBegan:Connect(function(input, gp)
+    if not gp and input.KeyCode == Enum.KeyCode.RightShift then
+        win.Visible = not win.Visible
+    end
+end))
+
+openBtn.MouseButton1Click:Connect(function()
+    if openDrag.moved() then return end
+    win.Visible = not win.Visible
+end)
+
+local sidebar = new("Frame", {
+    Size = UDim2.new(0, 76, 1, -36),
+    Position = UDim2.new(0, 0, 0, 36),
+    BackgroundTransparency = 1,
+    ZIndex = 3,
+}, win)
+new("Frame", {
+    Size = UDim2.new(0, 1, 1, -20),
+    Position = UDim2.new(0, 78, 0, 10),
+    BackgroundColor3 = THEME.Accent,
+    BackgroundTransparency = 0.55,
+    BorderSizePixel = 0,
+    ZIndex = 3,
+}, win)
+new("UIListLayout", { Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder, HorizontalAlignment = Enum.HorizontalAlignment.Center }, sidebar)
+new("UIPadding", { PaddingTop = UDim.new(0, 10) }, sidebar)
+
+local content = new("Frame", {
+    Size = UDim2.new(1, -92, 1, -48),
+    Position = UDim2.new(0, 86, 0, 40),
     BackgroundTransparency = 1,
     ZIndex = 3,
 }, win)
 
+local pageAnalyze = new("Frame", { Size = UDim2.new(1, 0, 1, -32), BackgroundTransparency = 1, ZIndex = 3 }, content)
+local pageDupe = new("Frame", { Size = UDim2.new(1, 0, 1, -32), BackgroundTransparency = 1, Visible = false, ZIndex = 3 }, content)
+local pageBuild = new("Frame", { Size = UDim2.new(1, 0, 1, -32), BackgroundTransparency = 1, Visible = false, ZIndex = 3 }, content)
+
+local statusLbl = new("TextLabel", {
+    Size = UDim2.new(1, 0, 0, 26),
+    Position = UDim2.new(0, 0, 1, -26),
+    BackgroundColor3 = THEME.Card,
+    Text = "Готов",
+    TextColor3 = THEME.Text,
+    Font = THEME.Font,
+    TextSize = 11,
+    TextWrapped = true,
+    ClipsDescendants = true,
+    ZIndex = 4,
+}, content)
+corner(8, statusLbl)
+
 local selFrame = new("Frame", {
-    Size = UDim2.new(1, 0, 0, 34),
+    Size = UDim2.new(1, 0, 0, 32),
     BackgroundColor3 = THEME.Card,
     ZIndex = 4,
-}, body)
+}, pageAnalyze)
 corner(8, selFrame)
 local selectedPlr = nil
 local selBtn = new("TextButton", {
-    Size = UDim2.new(1, -12, 1, -8),
+    Size = UDim2.new(1, -112, 1, -8),
     Position = UDim2.new(0, 6, 0, 4),
     BackgroundTransparency = 1,
     Text = "Выбери игрока...",
@@ -1609,6 +1722,7 @@ local selBtn = new("TextButton", {
     Font = THEME.Font,
     TextSize = 12,
     TextXAlignment = Enum.TextXAlignment.Left,
+    TextTruncate = Enum.TextTruncate.AtEnd,
     ZIndex = 5,
 }, selFrame)
 local dropList = new("ScrollingFrame", {
@@ -1659,7 +1773,7 @@ local function refreshDrop()
                 selBtn.TextColor3 = THEME.Text
                 dropList.Visible = false
                 dropOpen = false
-                selFrame.Size = UDim2.new(1, 0, 0, 34)
+                selFrame.Size = UDim2.new(1, 0, 0, 32)
             end)
         end
     end
@@ -1672,10 +1786,10 @@ selBtn.MouseButton1Click:Connect(function()
         local h = math.min(rows * 28 + 6, 120)
         dropList.Visible = true
         dropList.Size = UDim2.new(1, 0, 0, h)
-        selFrame.Size = UDim2.new(1, 0, 0, 34 + h + 4)
+        selFrame.Size = UDim2.new(1, 0, 0, 32 + h + 4)
     else
         dropList.Visible = false
-        selFrame.Size = UDim2.new(1, 0, 0, 34)
+        selFrame.Size = UDim2.new(1, 0, 0, 32)
     end
 end)
 trackConn(Players.PlayerAdded:Connect(function()
@@ -1691,22 +1805,149 @@ trackConn(Players.PlayerRemoving:Connect(function(p)
     end
 end))
 
+local analyzeBtn = new("TextButton", {
+    Size = UDim2.new(0, 96, 1, -8),
+    Position = UDim2.new(1, -100, 0, 4),
+    BackgroundColor3 = THEME.Accent,
+    Text = "АНАЛИЗ",
+    TextColor3 = Color3.fromRGB(20, 20, 20),
+    Font = THEME.FontBold,
+    TextSize = 12,
+    ZIndex = 5,
+}, selFrame)
+corner(8, analyzeBtn)
+
+local contentH = WIN_H - 48 - 32
+local vwH = math.clamp(math.floor(contentH * 0.32), 90, 150)
+local view3D = new("ViewportFrame", {
+    Size = UDim2.new(1, 0, 0, vwH),
+    Position = UDim2.new(0, 0, 0, 38),
+    BackgroundColor3 = Color3.fromRGB(8, 8, 10),
+    BorderSizePixel = 0,
+    Ambient = Color3.fromRGB(170, 170, 170),
+    LightColor = Color3.fromRGB(255, 255, 255),
+    ZIndex = 4,
+}, pageAnalyze)
+corner(10, view3D)
+new("UIStroke", { Color = THEME.Accent, Transparency = 0.6, Thickness = 1 }, view3D)
+new("TextLabel", {
+    Size = UDim2.new(0, 130, 0, 14),
+    Position = UDim2.new(0, 6, 1, -16),
+    BackgroundTransparency = 1,
+    Text = "тяни пальцем — крутить",
+    TextColor3 = THEME.Dim,
+    Font = THEME.Font,
+    TextSize = 9,
+    TextXAlignment = Enum.TextXAlignment.Left,
+    ZIndex = 6,
+}, view3D)
+local worldModel = new("WorldModel", {}, view3D)
+local vcam = new("Camera", {}, view3D)
+view3D.CurrentCamera = vcam
+vcam.CameraType = Enum.CameraType.Scriptable
+
+local yaw, pitch, dist = 0.7, -0.45, 30
+local vdrag = false
+local render3D, clear3D
+local lastAna, lastAnaName = nil, nil
+
+view3D.InputBegan:Connect(function(i)
+    if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+        vdrag = true
+    end
+end)
+view3D.InputChanged:Connect(function(i)
+    if not vdrag then return end
+    if i.UserInputType ~= Enum.UserInputType.MouseMovement and i.UserInputType ~= Enum.UserInputType.Touch then return end
+    yaw = yaw + i.Delta.X * 0.01
+    pitch = math.clamp(pitch + i.Delta.Y * 0.01, -1.4, 0.4)
+end)
+trackConn(UserInput.InputEnded:Connect(function(i)
+    if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+        vdrag = false
+    end
+end))
+
+clear3D = function()
+    for _, c in ipairs(worldModel:GetChildren()) do
+        pcall(function() c:Destroy() end)
+    end
+end
+
+render3D = function(plrName, ana)
+    clear3D()
+    lastAna, lastAnaName = ana, plrName
+    if not ana or #ana.flat == 0 then return end
+    local minX, minY, minZ = math.huge, math.huge, math.huge
+    local maxX, maxY, maxZ = -math.huge, -math.huge, -math.huge
+    for _, e in ipairs(ana.flat) do
+        local p = e.worldCF.Position
+        local sx, sy, sz = p.X + e.size.X / 2, p.Y + e.size.Y / 2, p.Z + e.size.Z / 2
+        local ex, ey, ez = p.X - e.size.X / 2, p.Y - e.size.Y / 2, p.Z - e.size.Z / 2
+        if sx > maxX then maxX = sx end
+        if sy > maxY then maxY = sy end
+        if sz > maxZ then maxZ = sz end
+        if ex < minX then minX = ex end
+        if ey < minY then minY = ey end
+        if ez < minZ then minZ = ez end
+    end
+    local center = Vector3.new((minX + maxX) / 2, (minY + maxY) / 2, (minZ + maxZ) / 2)
+    local diag = Vector3.new(maxX - minX, maxY - minY, maxZ - minZ).Magnitude
+    dist = math.max(diag, 2) / math.tan(math.rad(30)) * 0.56 + 2
+    local n = 0
+    for _, e in ipairs(ana.flat) do
+        n = n + 1
+        if n > 400 then break end
+        local cf = e.worldCF
+        local pos = cf.Position - center
+        local part = Instance.new("Part")
+        part.Anchored = true
+        part.CanCollide = false
+        part.CastShadow = false
+        part.Size = e.size
+        part.Color = e.color
+        part.Transparency = e.transparency
+        part.CFrame = CFrame.new(pos) * (cf - cf.Position)
+        pcall(function() part.Parent = worldModel end)
+    end
+end
+
+trackConn(RunService.RenderStepped:Connect(function(dt)
+    if not pageAnalyze.Visible or not win.Visible then return end
+    if not vdrag then yaw = yaw + dt * 0.25 end
+    pcall(function()
+        vcam.CFrame = CFrame.fromEulerAnglesYXZ(pitch, yaw, 0) * CFrame.new(0, 0, dist)
+    end)
+end))
+
+local dupeBtn = new("TextButton", {
+    Size = UDim2.new(1, 0, 0, 30),
+    Position = UDim2.new(0, 0, 0, 38 + vwH + 6),
+    BackgroundColor3 = THEME.Accent,
+    Text = "ДЮП ПОРШНЯМИ",
+    TextColor3 = Color3.fromRGB(20, 20, 20),
+    Font = THEME.FontBold,
+    TextSize = 12,
+    ZIndex = 4,
+}, pageAnalyze)
+corner(8, dupeBtn)
+
 local statLbl = new("TextLabel", {
-    Size = UDim2.new(1, 0, 0, 44),
-    Position = UDim2.new(0, 0, 0, 40),
-    BackgroundColor3 = THEME.Card,
+    Size = UDim2.new(1, 0, 0, 26),
+    Position = UDim2.new(0, 0, 0, 38 + vwH + 40),
+    BackgroundTransparency = 1,
     Text = "Нажми АНАЛИЗ, выбрав игрока",
     TextColor3 = THEME.Dim,
     Font = THEME.Font,
-    TextSize = 11,
+    TextSize = 10,
     TextWrapped = true,
+    TextXAlignment = Enum.TextXAlignment.Left,
     ZIndex = 4,
-}, body)
-corner(8, statLbl)
+}, pageAnalyze)
 
 local missList = new("ScrollingFrame", {
-    Size = UDim2.new(1, 0, 1, -236),
-    Position = UDim2.new(0, 0, 0, 190),
+    Size = UDim2.new(1, 0, 1, -(38 + vwH + 70)),
+    Position = UDim2.new(0, 0, 0, 38 + vwH + 70),
     BackgroundColor3 = THEME.Main,
     BorderSizePixel = 0,
     ScrollBarThickness = 3,
@@ -1714,100 +1955,339 @@ local missList = new("ScrollingFrame", {
     CanvasSize = UDim2.new(0, 0, 0, 0),
     AutomaticCanvasSize = Enum.AutomaticSize.Y,
     ZIndex = 4,
-}, body)
+}, pageAnalyze)
 corner(8, missList)
 new("UIListLayout", { Padding = UDim.new(0, 3), SortOrder = Enum.SortOrder.LayoutOrder }, missList)
 
-local function rebuildMissing()
+local unitPrice = {}
+local rebuildMissing, buyMissingOne
+local function getGold()
+    local dv = LocalPlayer:FindFirstChild("Data")
+    if dv then
+        local g = dv:FindFirstChild("Gold")
+        if g then return g.Value end
+    end
+    return 0
+end
+local function countOf(name)
+    local dv = LocalPlayer:FindFirstChild("Data")
+    if dv then
+        local c = dv:FindFirstChild(name)
+        if c then
+            local n = tonumber(c.Value)
+            if n then return math.floor(n) end
+        end
+    end
+    return 0
+end
+local function updateGold()
+    goldLbl.Text = "💰 " .. tostring(getGold())
+end
+local goldVal = LocalPlayer:FindFirstChild("Data")
+goldVal = goldVal and goldVal:FindFirstChild("Gold")
+if goldVal then
+    trackConn(goldVal.Changed:Connect(function(v)
+        goldLbl.Text = "💰 " .. tostring(v)
+    end))
+end
+updateGold()
+
+function rebuildMissing()
     for _, c in ipairs(missList:GetChildren()) do
-        if c:IsA("TextButton") then
+        if c:IsA("TextButton") or c:IsA("TextLabel") or c:IsA("Frame") then
             c:Destroy()
         end
     end
-    if #State.missing == 0 then
+    local ord = 0
+    if #State.missing > 0 then
+        ord = ord + 1
         new("TextLabel", {
-            Size = UDim2.new(1, -6, 0, 24),
+            Size = UDim2.new(1, -6, 0, 20),
             BackgroundTransparency = 1,
-            Text = "Всё хватает или анализ не сделан",
-            TextColor3 = THEME.Dim,
-            Font = THEME.Font,
+            Text = "НЕ ХВАТАЕТ (" .. #State.missing .. "):",
+            TextColor3 = THEME.Accent,
+            Font = THEME.FontBold,
             TextSize = 11,
+            TextXAlignment = Enum.TextXAlignment.Left,
+            LayoutOrder = 0,
             ZIndex = 5,
         }, missList)
     end
     for i, m in ipairs(State.missing) do
-        local row = new("TextButton", {
-            Size = UDim2.new(1, -6, 0, 24),
+        ord = ord + 1
+        local row = new("Frame", {
+            Size = UDim2.new(1, -6, 0, 30),
             BackgroundColor3 = THEME.Card,
-            Text = "",
+            LayoutOrder = ord,
             ZIndex = 5,
-            LayoutOrder = i,
         }, missList)
         corner(6, row)
         new("TextLabel", {
-            Size = UDim2.new(0.55, 0, 1, 0),
+            Size = UDim2.new(0.42, 0, 1, 0),
             Position = UDim2.new(0, 8, 0, 0),
             BackgroundTransparency = 1,
-            Text = m.name .. (m.have == 0 and "  (купи 1!)" or ""),
+            Text = m.name .. (m.have == 0 and " (0)" or ""),
             TextColor3 = m.have == 0 and THEME.Bad or THEME.Text,
             Font = THEME.Font,
             TextSize = 11,
             TextXAlignment = Enum.TextXAlignment.Left,
+            TextTruncate = Enum.TextTruncate.AtEnd,
             ZIndex = 6,
         }, row)
+        local unit = unitPrice[m.name]
+        local costText = "?"
+        if unit then costText = tostring(math.ceil(unit * m.missing)) .. "g" end
         new("TextLabel", {
-            Size = UDim2.new(0.4, -8, 1, 0),
-            Position = UDim2.new(0.55, 0, 0, 0),
+            Size = UDim2.new(0.32, -10, 1, 0),
+            Position = UDim2.new(0.42, 0, 0, 0),
             BackgroundTransparency = 1,
-            Text = m.have .. " / " .. m.need .. "  (-" .. m.missing .. ")",
-            TextColor3 = THEME.Accent,
+            Text = m.have .. "/" .. m.need .. " -" .. m.missing .. "  " .. costText,
+            TextColor3 = THEME.Dim,
             Font = THEME.Font,
-            TextSize = 11,
+            TextSize = 10,
             TextXAlignment = Enum.TextXAlignment.Right,
+            TextTruncate = Enum.TextTruncate.AtEnd,
             ZIndex = 6,
         }, row)
+        local buyB = new("TextButton", {
+            Size = UDim2.new(0, 62, 0, 20),
+            Position = UDim2.new(1, -66, 0.5, -10),
+            BackgroundColor3 = THEME.Good,
+            Text = "Докупить",
+            TextColor3 = Color3.fromRGB(12, 24, 12),
+            Font = THEME.FontBold,
+            TextSize = 10,
+            ZIndex = 7,
+        }, row)
+        corner(6, buyB)
+        buyB.MouseButton1Click:Connect(function()
+            if State.busy then return end
+            State.busy = true
+            State.stopFlag = false
+            task.spawn(function()
+                local ok, err = pcall(buyMissingOne, m)
+                if not ok then
+                    setStatus("Ошибка покупки: " .. tostring(err))
+                end
+                State.busy = false
+            end)
+        end)
+    end
+    if State.analysis and next(State.analysis.counts) then
+        ord = ord + 1
+        new("TextLabel", {
+            Size = UDim2.new(1, -6, 0, 20),
+            BackgroundTransparency = 1,
+            Text = "В ПОСТРОЙКЕ:",
+            TextColor3 = THEME.Accent,
+            Font = THEME.FontBold,
+            TextSize = 11,
+            TextXAlignment = Enum.TextXAlignment.Left,
+            LayoutOrder = 1000,
+            ZIndex = 5,
+        }, missList)
+        local arr = {}
+        for name, cnt in pairs(State.analysis.counts) do
+            arr[#arr + 1] = { name = name, n = cnt }
+        end
+        table.sort(arr, function(a, b) return a.n > b.n end)
+        for i, e in ipairs(arr) do
+            ord = ord + 1
+            local row = new("Frame", {
+                Size = UDim2.new(1, -6, 0, 22),
+                BackgroundColor3 = THEME.Card,
+                BackgroundTransparency = 0.4,
+                LayoutOrder = 1000 + i,
+                ZIndex = 5,
+            }, missList)
+            corner(6, row)
+            new("TextLabel", {
+                Size = UDim2.new(0.7, 0, 1, 0),
+                Position = UDim2.new(0, 8, 0, 0),
+                BackgroundTransparency = 1,
+                Text = e.name,
+                TextColor3 = THEME.Text,
+                Font = THEME.Font,
+                TextSize = 10,
+                TextXAlignment = Enum.TextXAlignment.Left,
+                TextTruncate = Enum.TextTruncate.AtEnd,
+                ZIndex = 6,
+            }, row)
+            new("TextLabel", {
+                Size = UDim2.new(0.25, -6, 1, 0),
+                Position = UDim2.new(0.75, 0, 0, 0),
+                BackgroundTransparency = 1,
+                Text = "x" .. e.n,
+                TextColor3 = THEME.Accent,
+                Font = THEME.FontBold,
+                TextSize = 10,
+                TextXAlignment = Enum.TextXAlignment.Right,
+                ZIndex = 6,
+            }, row)
+        end
     end
 end
 
-local function mkBtn(text, color, yPos)
-    local b = new("TextButton", {
-        Size = UDim2.new(0.5, -4, 0, 30),
-        Position = UDim2.new(0, 0, 0, yPos),
-        BackgroundColor3 = color,
-        Text = text,
-        TextColor3 = THEME.Text,
-        Font = THEME.FontBold,
-        TextSize = 12,
-        ZIndex = 4,
-    }, body)
-    corner(8, b)
-    return b
+function buyMissingOne(m)
+    if not m or m.missing <= 0 then return end
+    local goldBefore = getGold()
+    setStatus("Покупаю " .. m.name .. " x" .. m.missing .. "...")
+    local ok = pcall(function()
+        Workspace.ItemBoughtFromShop:InvokeServer(m.name, m.missing)
+    end)
+    task.wait(0.35)
+    local goldAfter = getGold()
+    local newHave = countOf(m.name)
+    if ok and goldAfter < goldBefore then
+        local spent = goldBefore - goldAfter
+        local got = newHave - m.have
+        if got > 0 then
+            unitPrice[m.name] = spent / got
+        end
+    else
+        setStatus("Не купилось — похоже, не хватает золота 💰 " .. goldAfter)
+    end
+    if State.analysis then
+        State.missing = computeMissing(State.analysis)
+    end
+    rebuildMissing()
+    updateGold()
 end
 
-local analyzeBtn = mkBtn("АНАЛИЗ", THEME.CardLine, 86)
-analyzeBtn.Position = UDim2.new(0, 0, 0, 86)
-local dupeBtn = mkBtn("ДЮП ПОРШНЯМИ", THEME.AccentDim, 86)
-dupeBtn.Position = UDim2.new(0.5, 4, 0, 86)
-local buildBtn = mkBtn("НАЧАТЬ БИЛД", THEME.AccentDim, 120)
-local clearBtn = mkBtn("ОЧИСТИТЬ ЗОНУ", THEME.CardLine, 120)
-clearBtn.Position = UDim2.new(0.5, 4, 0, 120)
-local stopBtn = mkBtn("СТОП", THEME.Bad, 154)
-local infBtn = mkBtn("INF ДЮП", THEME.AccentDim, 154)
-infBtn.Position = UDim2.new(0.5, 4, 0, 154)
-
-local statusLbl = new("TextLabel", {
-    Size = UDim2.new(1, 0, 0, 34),
-    Position = UDim2.new(0, 0, 1, -40),
-    BackgroundColor3 = THEME.Card,
-    Text = "Готов",
+local infBtn = new("TextButton", {
+    Size = UDim2.new(1, 0, 0, 32),
+    Position = UDim2.new(0, 0, 0, 0),
+    BackgroundColor3 = THEME.AccentDim,
+    Text = "INF ДЮП",
     TextColor3 = THEME.Text,
-    Font = THEME.Font,
-    TextSize = 11,
-    TextWrapped = true,
-    ClipsDescendants = true,
+    Font = THEME.FontBold,
+    TextSize = 12,
     ZIndex = 4,
-}, win)
-corner(8, statusLbl)
+}, pageDupe)
+corner(8, infBtn)
+local clearBtn = new("TextButton", {
+    Size = UDim2.new(1, 0, 0, 30),
+    Position = UDim2.new(0, 0, 0, 40),
+    BackgroundColor3 = THEME.CardLine,
+    Text = "ОЧИСТИТЬ ЗОНУ",
+    TextColor3 = THEME.Text,
+    Font = THEME.FontBold,
+    TextSize = 12,
+    ZIndex = 4,
+}, pageDupe)
+corner(8, clearBtn)
+local stopBtn = new("TextButton", {
+    Size = UDim2.new(1, 0, 0, 30),
+    Position = UDim2.new(0, 0, 0, 78),
+    BackgroundColor3 = THEME.Bad,
+    Text = "СТОП",
+    TextColor3 = THEME.Text,
+    Font = THEME.FontBold,
+    TextSize = 12,
+    ZIndex = 4,
+}, pageDupe)
+corner(8, stopBtn)
+new("TextLabel", {
+    Size = UDim2.new(1, 0, 0, 40),
+    Position = UDim2.new(0, 0, 0, 116),
+    BackgroundTransparency = 1,
+    Text = "Сначала выбери игрока и нажми АНАЛИЗ на вкладке АНАЛИЗ",
+    TextColor3 = THEME.Dim,
+    Font = THEME.Font,
+    TextSize = 10,
+    TextWrapped = true,
+    ZIndex = 4,
+}, pageDupe)
+
+local buildBtn = new("TextButton", {
+    Size = UDim2.new(1, 0, 0, 32),
+    Position = UDim2.new(0, 0, 0, 0),
+    BackgroundColor3 = THEME.Accent,
+    Text = "НАЧАТЬ БИЛД",
+    TextColor3 = Color3.fromRGB(20, 20, 20),
+    Font = THEME.FontBold,
+    TextSize = 12,
+    ZIndex = 4,
+}, pageBuild)
+corner(8, buildBtn)
+local stopBtn2 = new("TextButton", {
+    Size = UDim2.new(1, 0, 0, 30),
+    Position = UDim2.new(0, 0, 0, 40),
+    BackgroundColor3 = THEME.Bad,
+    Text = "СТОП",
+    TextColor3 = THEME.Text,
+    Font = THEME.FontBold,
+    TextSize = 12,
+    ZIndex = 4,
+}, pageBuild)
+corner(8, stopBtn2)
+new("TextLabel", {
+    Size = UDim2.new(1, 0, 0, 40),
+    Position = UDim2.new(0, 0, 0, 78),
+    BackgroundTransparency = 1,
+    Text = "Ставит скопированную постройку в твою зону. Ход фаз видно внизу.",
+    TextColor3 = THEME.Dim,
+    Font = THEME.Font,
+    TextSize = 10,
+    TextWrapped = true,
+    ZIndex = 4,
+}, pageBuild)
+stopBtn2.MouseButton1Click:Connect(function()
+    State.stopFlag = true
+    setStatus("СТОП: останавливаю...")
+end)
+
+local tabBtns = {}
+local function mkTabBtn(txt, order, tabName)
+    local b = new("TextButton", {
+        Size = UDim2.new(0, 68, 0, 30),
+        BackgroundColor3 = THEME.Card,
+        Text = txt,
+        TextColor3 = THEME.Dim,
+        Font = THEME.FontBold,
+        TextSize = 11,
+        AutoButtonColor = false,
+        BorderSizePixel = 0,
+        LayoutOrder = order,
+        ClipsDescendants = true,
+        ZIndex = 4,
+    }, sidebar)
+    corner(8, b)
+    tabBtns[tabName] = b
+    return b
+end
+mkTabBtn("АНАЛИЗ", 1, "analyze")
+mkTabBtn("ДЮП", 2, "dupe")
+mkTabBtn("БИЛД", 3, "build")
+
+local function selectTab(name)
+    for tabName, btn in pairs(tabBtns) do
+        local active = (tabName == name)
+        btn.BackgroundColor3 = active and THEME.Accent or THEME.Card
+        btn.TextColor3 = active and Color3.fromRGB(15, 15, 15) or THEME.Dim
+    end
+    pageAnalyze.Visible = (name == "analyze")
+    pageDupe.Visible = (name == "dupe")
+    pageBuild.Visible = (name == "build")
+    if name == "analyze" then
+        if lastAna then
+            render3D(lastAnaName, lastAna)
+        end
+    else
+        clear3D()
+    end
+end
+trackConn(tabBtns.analyze.MouseButton1Click:Connect(function() selectTab("analyze") end))
+trackConn(tabBtns.dupe.MouseButton1Click:Connect(function() selectTab("dupe") end))
+trackConn(tabBtns.build.MouseButton1Click:Connect(function() selectTab("build") end))
+selectTab("analyze")
+
+local minimized = false
+minBtn.MouseButton1Click:Connect(function()
+    minimized = not minimized
+    content.Visible = not minimized
+    win.Size = minimized and UDim2.new(0, WIN_W, 0, 40) or UDim2.new(0, WIN_W, 0, WIN_H)
+end)
 State.statusCb = function(text)
     statusLbl.Text = text
 end
@@ -1854,6 +2334,7 @@ analyzeBtn.MouseButton1Click:Connect(function()
         State.analysis = ana
         State.missing = computeMissing(ana)
         rebuildMissing()
+        render3D(selectedPlr.Name, ana)
         statLbl.Text = selectedPlr.Name .. "  |  Блоков: " .. #ana.flat
             .. "  |  Типов: " .. (function()
                 local n = 0
