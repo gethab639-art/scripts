@@ -1007,6 +1007,102 @@ local function placeDupedBlocks(ana)
     return #moved
 end
 
+local INF_SIZE_A = Vector3.new(251.79899597168, 1.1754999560161e-38, 298.99996948242)
+local INF_SIZE_B = Vector3.new(298.99996948242, 1.1754999560161e-38, 251.79899597168)
+local INF_Y = -3.0000000054978e38
+
+local function infDupe(ana)
+    local zone = getMyZone()
+    if not zone then
+        setStatus("Ошибка: твоя зона не найдена")
+        return false
+    end
+    local zc = zoneCFrame(zone)
+    local bt = getTool("BuildingTool")
+    local btRF = bt and (bt:FindFirstChild("RF") or bt:FindFirstChildWhichIsA("RemoteFunction"))
+    local st = getTool("ScalingTool")
+    local stRF = st and (st:FindFirstChild("RF") or st:FindFirstChildWhichIsA("RemoteFunction"))
+    if not btRF or not stRF then
+        setStatus("INF дюп: нужны BuildingTool и ScalingTool")
+        return false
+    end
+    local folder = getBlocksFolder(LocalPlayer.Name)
+    if not folder then
+        setStatus("INF дюп: не нашёл папку блоков")
+        return false
+    end
+    local zonePos = zc.Position
+    local infSize = INF_SIZE_A
+    if math.abs(zc.LookVector.X) > 0.5 then
+        infSize = INF_SIZE_B
+    end
+    local infCF = CFrame.new(zonePos.X, INF_Y, zonePos.Z)
+    for _, miss in ipairs(State.missing) do
+        if State.stopFlag then
+            break
+        end
+        local targets = 0
+        for _, e in ipairs(ana.flat) do
+            if e.name == miss.name then
+                targets = targets + 1
+            end
+        end
+        local have = getRealBlockCount(miss.name)
+        local missing = targets - have
+        if missing <= 0 then
+            setStatus(miss.name .. ": хватает (" .. have .. " шт)")
+        else
+            local scaleCalls = math.max(1, math.ceil(missing / 4) + 1)
+            setStatus("INF " .. miss.name .. ": +" .. missing .. " (" .. scaleCalls .. " скейлов)")
+            local got = 0
+            for n = 1, scaleCalls do
+                if State.stopFlag then
+                    break
+                end
+                local before = snapshot(folder)
+                pcall(function()
+                    btRF:InvokeServer(miss.name, getBlockID(miss.name), zone, CFrame.new(0, INF_Y, 0), true)
+                end)
+                local dupBlock = nil
+                local t0 = os.clock()
+                while os.clock() - t0 < 2 and not dupBlock do
+                    for _, b in ipairs(findNewBlocks(folder, before)) do
+                        if b.Name == miss.name then
+                            dupBlock = b
+                            break
+                        end
+                    end
+                    task.wait()
+                end
+                if not dupBlock then
+                    warnOnce("infNoBlock_" .. miss.name, "INF: блок не заспавнился за миром")
+                else
+                    task.spawn(function()
+                        pcall(function()
+                            stRF:InvokeServer(dupBlock, infSize, infCF)
+                        end)
+                    end)
+                    got = got + 1
+                end
+                task.wait(0.1)
+                if n % 5 == 0 or n == scaleCalls then
+                    setStatus("INF " .. miss.name .. ": скейл " .. n .. "/" .. scaleCalls .. ", есть " .. getRealBlockCount(miss.name))
+                end
+            end
+            local t0 = os.clock()
+            while os.clock() - t0 < 8 do
+                if getRealBlockCount(miss.name) >= targets then
+                    break
+                end
+                task.wait(0.2)
+            end
+            setStatus("INF " .. miss.name .. ": готово, есть " .. getRealBlockCount(miss.name) .. "/" .. targets .. " (скейлов " .. got .. ")")
+        end
+    end
+    setStatus("INF дюп завершён. Жми НАЧАТЬ БИЛД")
+    return true
+end
+
 local function clearMyZone(folder)
     if not folder then
         return 0
@@ -1420,21 +1516,25 @@ local openBtn = new("TextButton", {
     Size = UDim2.new(0, btnSize, 0, btnSize),
     Position = UDim2.new(0, 8, 0.5, -btnSize / 2),
     BackgroundColor3 = Color3.fromRGB(10, 10, 10),
-    Text = "D",
+    Text = "🌊",
     TextColor3 = THEME.Accent,
     Font = THEME.FontBold,
-    TextSize = 18,
+    TextSize = 20,
     AutoButtonColor = true,
     ZIndex = 5,
 }, gui)
 corner(8, openBtn)
 new("UIStroke", { Color = THEME.AccentDim, Thickness = 2 }, openBtn)
+new("UIGradient", {
+    Color = ColorSequence.new(Color3.fromRGB(72, 52, 160), Color3.fromRGB(28, 26, 48)),
+    Rotation = 90,
+}, openBtn)
 dragify(openBtn, openBtn)
 
 local win = new("Frame", {
     Name = "MainWindow",
-    Size = UDim2.new(0, 340, 0, 430),
-    Position = UDim2.new(0.5, -170, 0.5, -215),
+    Size = UDim2.new(0, 340, 0, 460),
+    Position = UDim2.new(0.5, -170, 0.5, -230),
     BackgroundColor3 = THEME.Bg,
     Visible = false,
     ClipsDescendants = true,
@@ -1487,7 +1587,7 @@ minBtn.MouseButton1Click:Connect(function()
 end)
 
 local body = new("Frame", {
-    Size = UDim2.new(1, -16, 1, -34 - 14),
+    Size = UDim2.new(1, -16, 1, -56),
     Position = UDim2.new(0, 8, 0, 42),
     BackgroundTransparency = 1,
     ZIndex = 3,
@@ -1605,8 +1705,8 @@ local statLbl = new("TextLabel", {
 corner(8, statLbl)
 
 local missList = new("ScrollingFrame", {
-    Size = UDim2.new(1, 0, 1, -186),
-    Position = UDim2.new(0, 0, 0, 90),
+    Size = UDim2.new(1, 0, 1, -236),
+    Position = UDim2.new(0, 0, 0, 190),
     BackgroundColor3 = THEME.Main,
     BorderSizePixel = 0,
     ScrollBarThickness = 3,
@@ -1684,16 +1784,16 @@ local function mkBtn(text, color, yPos)
     return b
 end
 
-local analyzeBtn = mkBtn("АНАЛИЗ", THEME.CardLine, 0)
-analyzeBtn.Position = UDim2.new(0, 0, 0, 0)
-local dupeBtn = mkBtn("НАКАЧАТЬ ДЮПОМ", THEME.AccentDim, 0)
-dupeBtn.Position = UDim2.new(0.5, 4, 0, 0)
-local buildBtn = mkBtn("НАЧАТЬ БИЛД", THEME.AccentDim, 34)
-local clearBtn = mkBtn("ОЧИСТИТЬ ЗОНУ", THEME.CardLine, 34)
-clearBtn.Position = UDim2.new(0.5, 4, 0, 34)
-local stopBtn = mkBtn("СТОП", THEME.Bad, 68)
-stopBtn.Size = UDim2.new(1, 0, 0, 28)
-stopBtn.Position = UDim2.new(0, 0, 0, 68)
+local analyzeBtn = mkBtn("АНАЛИЗ", THEME.CardLine, 86)
+analyzeBtn.Position = UDim2.new(0, 0, 0, 86)
+local dupeBtn = mkBtn("ДЮП ПОРШНЯМИ", THEME.AccentDim, 86)
+dupeBtn.Position = UDim2.new(0.5, 4, 0, 86)
+local buildBtn = mkBtn("НАЧАТЬ БИЛД", THEME.AccentDim, 120)
+local clearBtn = mkBtn("ОЧИСТИТЬ ЗОНУ", THEME.CardLine, 120)
+clearBtn.Position = UDim2.new(0.5, 4, 0, 120)
+local stopBtn = mkBtn("СТОП", THEME.Bad, 154)
+local infBtn = mkBtn("INF ДЮП", THEME.AccentDim, 154)
+infBtn.Position = UDim2.new(0.5, 4, 0, 154)
 
 local statusLbl = new("TextLabel", {
     Size = UDim2.new(1, 0, 0, 34),
@@ -1717,6 +1817,7 @@ local function setBusy(v)
     analyzeBtn.AutoButtonColor = not v
     dupeBtn.AutoButtonColor = not v
     buildBtn.AutoButtonColor = not v
+    infBtn.AutoButtonColor = not v
 end
 
 local function runAsync(fn)
@@ -1805,6 +1906,19 @@ buildBtn.MouseButton1Click:Connect(function()
         setStatus("Фаза: механизмы")
         phaseBinds(ana)
         setStatus("БИЛД ГОТОВ!")
+    end)
+end)
+
+infBtn.MouseButton1Click:Connect(function()
+    if State.busy then
+        return
+    end
+    if not State.analysis then
+        setStatus("Сначала сделай АНАЛИЗ")
+        return
+    end
+    runAsync(function()
+        infDupe(State.analysis)
     end)
 end)
 
