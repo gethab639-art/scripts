@@ -8,14 +8,12 @@ local RunService   = game:GetService("RunService")
 local UserInput    = game:GetService("UserInputService")
 local GuiService   = game:GetService("GuiService")
 local player   = Players.LocalPlayer
-local Backpack = player:WaitForChild("Backpack")
 local State = {
     building   = false,
     stopBuild  = false,
     blockDelay = 0.25,
     copyProps  = true,
     copyMech   = true,
-    buyMissing = true,
     replaceBlocks = true,
     seen       = {},
     conns      = {},
@@ -144,20 +142,49 @@ local function waitAlive()
     task.wait(0.5)
     return player.Character
 end
-local function getTool(name)
+local warnedOnce = {}
+local function warnOnce(key, msg)
+    if warnedOnce[key] then return end
+    warnedOnce[key] = true
+    warn("[STUDIO] " .. (msg or key))
+end
+local RS_BUILDING_PARTS = nil
+pcall(function()
+    RS_BUILDING_PARTS = game:GetService("ReplicatedStorage"):FindFirstChild("BuildingParts")
+end)
+local function findToolAnywhere(name)
     local ch = player.Character
-    if ch and ch:FindFirstChild(name) then return ch:FindFirstChild(name) end
-    local b = Backpack:FindFirstChild(name)
-    if b and ch and ch:FindFirstChild("Humanoid") then
-        ch.Humanoid:EquipTool(b)
-        local t0 = os.clock()
-        while os.clock() - t0 < 2 do
-            ch = player.Character
-            if ch and ch:FindFirstChild(name) then return ch:FindFirstChild(name) end
-            task.wait(0.1)
-        end
+    if ch then
+        local t = ch:FindFirstChild(name)
+        if t then return t end
     end
-    return ch and ch:FindFirstChild(name)
+    local bp = player:FindFirstChild("Backpack")
+    if bp then
+        local t = bp:FindFirstChild(name)
+        if t then return t end
+    end
+    if RS_BUILDING_PARTS then
+        local ok, t = pcall(function() return RS_BUILDING_PARTS:FindFirstChild(name) end)
+        if ok and t then return t end
+    end
+    return nil
+end
+local function getTool(name)
+    local t = findToolAnywhere(name)
+    if not t then
+        warnOnce("noTool_" .. name, "инструмент не найден: " .. name)
+        return nil
+    end
+    local ch = player.Character
+    if t.Parent ~= ch then
+        pcall(function()
+            local bp = player:FindFirstChild("Backpack")
+            if bp and t.Parent == bp and ch and ch:FindFirstChildOfClass("Humanoid") then
+                t.Parent = ch
+            end
+        end)
+    end
+    return t
 end
 local THEME = {
     Bg      = Color3.fromRGB(15, 15, 20),
@@ -1224,7 +1251,10 @@ local function placeOne(entry, myZone, relOf, owned, useName)
     local rel = myZone.CFrame:ToObjectSpace(target)
     local bt = getTool("BuildingTool")
     local placeRF = bt and bt:FindFirstChild("RF")
-    if not placeRF then return nil end
+    if not placeRF then
+        warnOnce("noRF_BuildingTool", "нет RF у BuildingTool — блоки не поставятся")
+        return nil
+    end
     local anchored = entry.anchored
     local secTarget = nil
     if entry.secCF then
@@ -1661,26 +1691,186 @@ local function planMissing(entries)
     end
     return owned, missing
 end
-local function phaseBuy(missing)
-    if not State.buyMissing or next(missing) == nil then return {} end
-    local still = {}
-    local i = 0
-    local total = 0
-    for _ in pairs(missing) do total = total + 1 end
-    for name, cnt in pairs(missing) do
-        i = i + 1
-        if State.stopBuild then break end
-        setStatus("Покупаю " .. name .. " x" .. cnt .. " (" .. i .. "/" .. total .. ")")
-        local before = getBlockAmount(name)
-        if before < cnt then
-            buyBlock(name, cnt - before)
-        end
-        if getBlockAmount(name) < cnt then
-            still[name] = cnt
-        end
-        task.wait(0.2)
+local missWin = nil
+local missList = nil
+local missRows = {}
+local function hideMissing()
+    if missWin then missWin.Visible = false end
+end
+local function refreshMissingRow(name)
+    local row = missRows[name]
+    if not row then return end
+    local have = getBlockAmount(name)
+    if have >= row.need then
+        row.info.Text = "есть " .. have
+        row.info.TextColor3 = THEME.Ok
+        row.buy.Visible = false
+    else
+        row.info.Text = have .. " / " .. row.need .. "  (-" .. (row.need - have) .. ")"
+        row.info.TextColor3 = THEME.Accent
+        row.buy.Visible = true
     end
-    return still
+end
+local function buildMissingWindow()
+    missWin = new("Frame", {
+        Size = UDim2.fromOffset(230, 250),
+        Position = UDim2.new(0.5, -115, 0.5, -125),
+        BackgroundColor3 = THEME.Bg,
+        BorderSizePixel = 0,
+        ClipsDescendants = true,
+        Active = true,
+        Visible = false,
+        ZIndex = 30,
+    }, gui)
+    corner(missWin, 12)
+    gradient(missWin, THEME.Main, THEME.Bg, 115)
+    stroke(missWin, THEME.Gold, 0.3, 1.5)
+    local top = new("Frame", {
+        Size = UDim2.new(1, 0, 0, 30),
+        BackgroundColor3 = THEME.Panel,
+        BorderSizePixel = 0,
+    }, missWin)
+    corner(top, 12)
+    new("TextLabel", {
+        Size = UDim2.new(1, -40, 1, 0),
+        Position = UDim2.new(0, 10, 0, 0),
+        BackgroundTransparency = 1,
+        Text = "НЕ ХВАТАЕТ",
+        TextColor3 = THEME.Gold,
+        TextSize = 13,
+        Font = Enum.Font.GothamBold,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        ZIndex = 31,
+    }, top)
+    local closeBtn = new("TextButton", {
+        Size = UDim2.new(0, 24, 0, 22),
+        Position = UDim2.new(1, -28, 0, 4),
+        BackgroundColor3 = THEME.Danger,
+        Text = "X",
+        TextColor3 = THEME.Text,
+        TextSize = 12,
+        Font = Enum.Font.GothamBold,
+        BorderSizePixel = 0,
+        ZIndex = 31,
+    }, top)
+    corner(closeBtn, 6)
+    trackConn(closeBtn.MouseButton1Click:Connect(hideMissing))
+    makeDraggable(top, missWin)
+    missList = new("ScrollingFrame", {
+        Size = UDim2.new(1, -12, 1, -76),
+        Position = UDim2.new(0, 6, 0, 34),
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        ScrollBarThickness = 3,
+        ScrollBarImageColor3 = THEME.Accent,
+        CanvasSize = UDim2.new(0, 0, 0, 0),
+        AutomaticCanvasSize = Enum.AutomaticSize.Y,
+        ZIndex = 31,
+    }, missWin)
+    new("UIListLayout", { Padding = UDim.new(0, 3), SortOrder = Enum.SortOrder.LayoutOrder }, missList)
+    local buyAllBtn = new("TextButton", {
+        Size = UDim2.new(1, -12, 0, 28),
+        Position = UDim2.new(0, 6, 1, -34),
+        BackgroundColor3 = THEME.Panel,
+        Text = "КУПИТЬ ВСЁ",
+        TextColor3 = THEME.Text,
+        TextSize = 12,
+        Font = Enum.Font.GothamBold,
+        BorderSizePixel = 0,
+        ZIndex = 31,
+    }, missWin)
+    corner(buyAllBtn, 8)
+    gradient(buyAllBtn, THEME.Accent, THEME.Accent2, 0)
+    trackConn(buyAllBtn.MouseButton1Click:Connect(function()
+        task.spawn(function()
+            for name, row in pairs(missRows) do
+                if row.buy.Visible then
+                    local needCnt = row.need - getBlockAmount(name)
+                    if needCnt > 0 then
+                        setStatus("Покупаю " .. name .. " x" .. needCnt)
+                        buyBlock(name, needCnt)
+                        refreshMissingRow(name)
+                        task.wait(0.2)
+                    end
+                end
+            end
+            setStatus("Покупка закончена", THEME.Ok)
+        end)
+    end))
+end
+local function showMissing(missing)
+    if not missWin then buildMissingWindow() end
+    for _, c in ipairs(missList:GetChildren()) do
+        if c:IsA("Frame") then c:Destroy() end
+    end
+    missRows = {}
+    local names = {}
+    for name in pairs(missing) do table.insert(names, name) end
+    table.sort(names)
+    for i, name in ipairs(names) do
+        local need = missing[name]
+        local row = new("Frame", {
+            Size = UDim2.new(1, -4, 0, 26),
+            BackgroundColor3 = THEME.Panel,
+            BorderSizePixel = 0,
+            LayoutOrder = i,
+            ZIndex = 32,
+        }, missList)
+        corner(row, 6)
+        new("TextLabel", {
+            Size = UDim2.new(0.42, -6, 1, 0),
+            Position = UDim2.new(0, 6, 0, 0),
+            BackgroundTransparency = 1,
+            Text = name,
+            TextColor3 = THEME.Text,
+            TextSize = 10,
+            Font = Enum.Font.Gotham,
+            TextXAlignment = Enum.TextXAlignment.Left,
+            TextTruncate = Enum.TextTruncate.AtEnd,
+            ZIndex = 33,
+        }, row)
+        local info = new("TextLabel", {
+            Size = UDim2.new(0.34, 0, 1, 0),
+            Position = UDim2.new(0.42, 0, 0, 0),
+            BackgroundTransparency = 1,
+            Text = "",
+            TextColor3 = THEME.Accent,
+            TextSize = 10,
+            Font = Enum.Font.GothamBold,
+            TextXAlignment = Enum.TextXAlignment.Right,
+            ZIndex = 33,
+        }, row)
+        local buyBtn = new("TextButton", {
+            Size = UDim2.new(0.22, -4, 0, 20),
+            Position = UDim2.new(0.78, 0, 0.5, -10),
+            BackgroundColor3 = THEME.Accent,
+            Text = "КУПИТЬ",
+            TextColor3 = THEME.Bg,
+            TextSize = 9,
+            Font = Enum.Font.GothamBold,
+            BorderSizePixel = 0,
+            ZIndex = 33,
+        }, row)
+        corner(buyBtn, 6)
+        missRows[name] = { need = need, info = info, buy = buyBtn }
+        buyBtn.MouseButton1Click:Connect(function()
+            local have = getBlockAmount(name)
+            local needCnt = need - have
+            if needCnt <= 0 then
+                refreshMissingRow(name)
+                return
+            end
+            buyBtn.Text = "..."
+            task.spawn(function()
+                setStatus("Покупаю " .. name .. " x" .. needCnt)
+                buyBlock(name, needCnt)
+                refreshMissingRow(name)
+                setStatus("Купил " .. name, THEME.Ok)
+            end)
+        end)
+        refreshMissingRow(name)
+    end
+    missWin.Visible = true
 end
 local function clearZone()
     local f = ownBlocksFolder()
@@ -1745,16 +1935,11 @@ local function copyBuild(plrName)
         local missCount = 0
         for _ in pairs(missing) do missCount = missCount + 1 end
         if missCount > 0 then
-            setStatus("Не хватает блоков: " .. missCount .. " видов")
-            local still = phaseBuy(missing)
-            local stillN = 0
-            for _ in pairs(still) do stillN = stillN + 1 end
-            if stillN > 0 then
-                if State.replaceBlocks then
-                    setStatus(stillN .. " видов не купилось — заменю другими")
-                else
-                    setStatus(stillN .. " видов не хватило", THEME.Danger)
-                end
+            showMissing(missing)
+            if State.replaceBlocks then
+                setStatus("Не хватает " .. missCount .. " видов — список в окне, ставлю замену")
+            else
+                setStatus("Не хватает " .. missCount .. " видов — список в окне", THEME.Gold)
             end
         end
         local placed, failed = phasePlace(entries, myZone, theirZone)
@@ -2044,19 +2229,16 @@ mkButton("СТОП", y, 24, colL, function()
     setStatus("Останавливаю...", THEME.Danger)
 end)
 local ySecR = mkSectionHead("НАСТРОЙКИ", 0, colR)
-mkToggle("Свойства (отвёртка)", ySecR + 2, colR,
+mkToggle("Свойства (отвертка)", ySecR + 2, colR,
     function() return State.copyProps end,
     function(v) State.copyProps = v end)
 mkToggle("Механизмы (поршни/моторы)", ySecR + 28, colR,
     function() return State.copyMech end,
     function(v) State.copyMech = v end)
-mkToggle("Покупать недостающие блоки", ySecR + 54, colR,
-    function() return State.buyMissing end,
-    function(v) State.buyMissing = v end)
-mkToggle("Заменять блоки, которых нет", ySecR + 80, colR,
+mkToggle("Заменять блоки, которых нет", ySecR + 54, colR,
     function() return State.replaceBlocks end,
     function(v) State.replaceBlocks = v end)
-mkSlider("Задержка блока", ySecR + 108, colR, 0.05, 1.0,
+mkSlider("Задержка блока", ySecR + 82, colR, 0.05, 1.0,
     function() return State.blockDelay end,
     function(v) State.blockDelay = v end)
 local statusLabel = new("TextLabel", {
