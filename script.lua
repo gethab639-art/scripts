@@ -1756,7 +1756,7 @@ local function refreshDrop()
                 Font = THEME.Font,
                 TextSize = 12,
                 TextXAlignment = Enum.TextXAlignment.Left,
-                ZIndex = 7,
+                ZIndex = 22,
                 LayoutOrder = #dropList:GetChildren(),
             }, dropList)
             corner(6, row)
@@ -1765,7 +1765,7 @@ local function refreshDrop()
                 Position = UDim2.new(0, 8, 0.5, -4),
                 BackgroundColor3 = p.TeamColor.Color,
                 BorderSizePixel = 0,
-                ZIndex = 8,
+                ZIndex = 23,
             }, row)
             row.MouseButton1Click:Connect(function()
                 selectedPlr = p
@@ -1773,6 +1773,8 @@ local function refreshDrop()
                 selBtn.TextColor3 = THEME.Text
                 dropList.Visible = false
                 dropOpen = false
+                selFrame.ZIndex = 4
+                dropList.ZIndex = 6
                 selFrame.Size = UDim2.new(1, 0, 0, 32)
             end)
         end
@@ -1784,11 +1786,15 @@ selBtn.MouseButton1Click:Connect(function()
         refreshDrop()
         local rows = #Players:GetPlayers() - 1
         local h = math.min(rows * 28 + 6, 120)
+        selFrame.ZIndex = 20
+        dropList.ZIndex = 21
         dropList.Visible = true
         dropList.Size = UDim2.new(1, 0, 0, h)
         selFrame.Size = UDim2.new(1, 0, 0, 32 + h + 4)
     else
         dropList.Visible = false
+        selFrame.ZIndex = 4
+        dropList.ZIndex = 6
         selFrame.Size = UDim2.new(1, 0, 0, 32)
     end
 end)
