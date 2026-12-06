@@ -121,15 +121,31 @@ local function getBlocksFolder(who)
 end
 
 local function getMyZone()
-    local byName = nil
-    for _, child in ipairs(Workspace:GetChildren()) do
-        local tc = child:FindFirstChild("TeamColor")
-        if tc then
-            local ok, val = pcall(function() return tc.Value end)
-            if ok and val == LocalPlayer.TeamColor then
-                return child
+    local res = nil
+    pcall(function()
+        for _, z in ipairs(Workspace:GetChildren()) do
+            if z ~= Workspace.Blocks then
+                local tc = z:FindFirstChild("TeamColor")
+                if tc then
+                    local ok, val = pcall(function() return tc.Value end)
+                    if ok and val == LocalPlayer.TeamColor then
+                        res = z
+                        break
+                    end
+                end
+                local ok2, ztc = pcall(function() return z.TeamColor end)
+                if ok2 and ztc == LocalPlayer.TeamColor then
+                    res = z
+                    break
+                end
             end
         end
+    end)
+    if res then
+        return res
+    end
+    local byName = nil
+    for _, child in ipairs(Workspace:GetChildren()) do
         if child.Name == (LocalPlayer.TeamColor.Name .. "Zone") then
             byName = child
         end
@@ -467,13 +483,14 @@ local function placeBlock(name, zone, relCF, anchored, worldCF, secCF)
         warnOnce("noBT_RF", "нет BuildingTool с RF — ставка блоков невозможна")
         return false
     end
+    local amt = math.max(1, getBlockID(name))
     if TWO_PART[name] then
         return pcall(function()
-            rf:InvokeServer(name, getBlockID(name), zone, nil, true, worldCF, secCF)
+            rf:InvokeServer(name, amt, zone, nil, true, worldCF, secCF)
         end)
     end
     return pcall(function()
-        rf:InvokeServer(name, getBlockID(name), zone, relCF, anchored and true or false, worldCF, false)
+        rf:InvokeServer(name, amt, zone, relCF, anchored and true or false, worldCF, false)
     end)
 end
 
@@ -769,7 +786,7 @@ end
 local function pistonDupe(ana)
     local zone = getMyZone()
     if not zone then
-        setStatus("Ошибка: твоя зона не найдена")
+        setStatus("Ошибка: твоя зона не найдена (TeamColor=" .. tostring(LocalPlayer.TeamColor) .. ")")
         return false
     end
     local zc = zoneCFrame(zone)
@@ -867,7 +884,7 @@ local function pistonDupe(ana)
                             if towerRF then
                                 task.spawn(function()
                                     pcall(function()
-                                        towerRF:InvokeServer(miss.name, getBlockID(miss.name), wood, relCF, false, woodCF * relCF, false)
+                                        towerRF:InvokeServer(miss.name, math.max(1, getBlockID(miss.name)), wood, relCF, false, woodCF * relCF, false)
                                     end)
                                 end)
                             end
@@ -1004,7 +1021,7 @@ local INF_Y = -3.0000000054978e38
 local function infDupe(ana)
     local zone = getMyZone()
     if not zone then
-        setStatus("Ошибка: твоя зона не найдена")
+        setStatus("Ошибка: твоя зона не найдена (TeamColor=" .. tostring(LocalPlayer.TeamColor) .. ")")
         return false
     end
     local zc = zoneCFrame(zone)
@@ -1051,7 +1068,7 @@ local function infDupe(ana)
                 end
                 local before = snapshot(folder)
                 pcall(function()
-                    btRF:InvokeServer(miss.name, getBlockID(miss.name), zone, CFrame.new(0, INF_Y, 0), true)
+                    btRF:InvokeServer(miss.name, math.max(1, getBlockID(miss.name)), zone, CFrame.new(0, INF_Y, 0), true)
                 end)
                 local dupBlock = nil
                 local t0 = os.clock()
@@ -1116,7 +1133,7 @@ end
 local function phasePlace(ana)
     local zone = getMyZone()
     if not zone then
-        setStatus("Ошибка: зона не найдена")
+        setStatus("Ошибка: зона не найдена (TeamColor=" .. tostring(LocalPlayer.TeamColor) .. ")")
         return false
     end
     local zc = zoneCFrame(zone)
@@ -1148,7 +1165,7 @@ local function phasePlace(ana)
                 return false
             end
             local ok = pcall(function()
-                placeRF:InvokeServer(e.name, getBlockID(e.name), zone, rel, e.anchored, target, false)
+                placeRF:InvokeServer(e.name, math.max(1, getBlockID(e.name)), zone, rel, e.anchored, target, false)
             end)
             if ok then
                 local t0 = os.clock()
