@@ -154,76 +154,31 @@ local function warnOnce(key, msg)
     warnedOnce[key] = true
     warn("[DUPE] " .. (msg or key))
 end
-local RS_BUILDING_PARTS = nil
-pcall(function()
-    RS_BUILDING_PARTS = game:GetService("ReplicatedStorage"):FindFirstChild("BuildingParts")
-end)
-local function findToolAnywhere(name)
-    local char = LocalPlayer.Character
-    if char then
-        local t = char:FindFirstChild(name)
-        if t then return t end
-    end
-    local backpack = LocalPlayer:FindFirstChild("Backpack")
-    if backpack then
-        local t = backpack:FindFirstChild(name)
-        if t then return t end
-    end
-    if RS_BUILDING_PARTS then
-        local ok, t = pcall(function() return RS_BUILDING_PARTS:FindFirstChild(name) end)
-        if ok and t then return t end
-    end
-    return nil
-end
-local function repickTool(t)
-    local char = LocalPlayer.Character
-    if not char or not t then return false end
-    if t.Parent == char then return true end
-    if t.Parent == RS_BUILDING_PARTS then return false end
-    local backpack = LocalPlayer:FindFirstChild("Backpack")
-    if not backpack then return false end
-    local ok = false
-    pcall(function()
-        t.Parent = backpack
-        task.wait()
-        t.Parent = char
-        ok = true
-    end)
-    local t0 = os.clock()
-    while os.clock() - t0 < 0.5 do
-        if t.Parent == char then return true end
-        task.wait(0.03)
-    end
-    return t.Parent == char
-end
-
 local function getTool(name)
-    local t = findToolAnywhere(name)
-    if not t then
-        warnOnce("noTool_" .. name, "инструмент не найден: " .. name)
-        return nil
+    local ch = LocalPlayer.Character
+    if ch then
+        local t = ch:FindFirstChild(name)
+        if t then return t end
     end
-    local char = LocalPlayer.Character
-    if char and t.Parent ~= char then
-        if not repickTool(t) then
+    local b = LocalPlayer:FindFirstChild("Backpack")
+    if b then
+        local t = b:FindFirstChild(name)
+        if t and ch and ch:FindFirstChild("Humanoid") then
             pcall(function()
-                local hum = char:FindFirstChildOfClass("Humanoid")
-                if hum then hum:EquipTool(t) end
+                ch.Humanoid:EquipTool(t)
             end)
             local t0 = os.clock()
-            while os.clock() - t0 < 1 do
-                char = LocalPlayer.Character
-                if char and t.Parent == char then break end
-                task.wait(0.05)
+            while os.clock() - t0 < 2 do
+                ch = LocalPlayer.Character
+                if ch and ch:FindFirstChild(name) then
+                    return ch:FindFirstChild(name)
+                end
+                task.wait(0.1)
             end
         end
+        if t then return t end
     end
-    return t
-end
-
-local function toolRF(tool, rfName)
-    if not tool then return nil end
-    return tool:FindFirstChild(rfName or "RF") or tool:FindFirstChildWhichIsA("RemoteFunction")
+    return ch and ch:FindFirstChild(name)
 end
 
 local function snapshot(folder)
@@ -505,19 +460,12 @@ local function forceAnchor(models)
     return done
 end
 
-local function placeBlock(name, zone, relCF, anchored, worldCF, secCF, rfHint)
-    local rf = rfHint
+local function placeBlock(name, zone, relCF, anchored, worldCF, secCF)
+    local bt = getTool("BuildingTool")
+    local rf = bt and bt:FindFirstChild("RF")
     if not rf then
-        local tool = getTool("BuildingTool")
-        if not tool then
-            warnOnce("noBT", "BuildingTool недоступен — ставка блоков невозможна")
-            return false
-        end
-        rf = toolRF(tool)
-        if not rf then
-            warnOnce("noBT_RF", "нет RF у BuildingTool — ставка блоков невозможна")
-            return false
-        end
+        warnOnce("noBT_RF", "нет BuildingTool с RF — ставка блоков невозможна")
+        return false
     end
     if TWO_PART[name] then
         return pcall(function()
@@ -913,7 +861,7 @@ local function pistonDupe(ana)
                             local towerRF = DupeState.buildRF
                             if not towerRF or not towerRF.Parent then
                                 local bt = getTool("BuildingTool")
-                                towerRF = toolRF(bt)
+                                towerRF = bt and bt:FindFirstChild("RF")
                                 DupeState.buildRF = towerRF
                             end
                             if towerRF then
@@ -1173,7 +1121,13 @@ local function phasePlace(ana)
     end
     local zc = zoneCFrame(zone)
     local folder = getBlocksFolder(LocalPlayer.Name)
+    if not folder then
+        setStatus("Ошибка: нет папки блоков")
+        return false
+    end
+    local seen = snapshot(folder)
     local placed = 0
+    local failed = 0
     for i, e in ipairs(ana.flat) do
         if State.stopFlag then
             return false
@@ -1185,43 +1139,47 @@ local function phasePlace(ana)
         if e.preBlock and e.preBlock.Parent then
             placed = placed + 1
         else
-            local rel = zc:ToObjectSpace(e.worldCF)
-            local found = nil
-            for attempt = 1, 2 do
-                local tool = getTool("BuildingTool")
-                local rf = toolRF(tool)
-                if not rf then
-                    break
-                end
-                local before = snapshot(folder)
-                local ok = placeBlock(e.name, zone, rel, true, e.worldCF, nil, rf)
-                if ok then
-                    local t0 = os.clock()
-                    while os.clock() - t0 < 0.45 do
-                        for _, b in ipairs(findNewBlocks(folder, before)) do
-                            if b.Name == e.name and not found then
-                                found = b
-                            end
-                        end
-                        if found then
+            local target = e.worldCF
+            local rel = zc:ToObjectSpace(target)
+            local bt = getTool("BuildingTool")
+            local placeRF = bt and bt:FindFirstChild("RF")
+            if not placeRF then
+                setStatus("BuildingTool с RF не найден — возьми его в руки")
+                return false
+            end
+            local ok = pcall(function()
+                placeRF:InvokeServer(e.name, getBlockID(e.name), zone, rel, e.anchored, target, false)
+            end)
+            if ok then
+                local t0 = os.clock()
+                while os.clock() - t0 < 0.45 do
+                    for _, b in ipairs(folder:GetChildren()) do
+                        if not seen[b] and b.Name == e.name and b:FindFirstChild("PPart") then
+                            seen[b] = true
+                            e.placedBlock = b
                             break
                         end
-                        task.wait()
                     end
-                end
-                if found then
-                    break
+                    if e.placedBlock then
+                        break
+                    end
+                    task.wait(0.05)
                 end
             end
-            if found then
-                e.placedBlock = found
+            if e.placedBlock then
+                placed = placed + 1
+            else
+                failed = failed + 1
             end
-            placed = placed + 1
             task.wait(BLOCK_DELAY)
         end
         if i % 10 == 0 or i == #ana.flat then
-            setStatus("Стройка: " .. i .. "/" .. #ana.flat)
+            setStatus("Стройка: " .. i .. "/" .. #ana.flat .. (failed > 0 and " (не встало: " .. failed .. ")" or ""))
         end
+    end
+    if placed == 0 then
+        setStatus("Ни один блок не встал — проверь BuildingTool в руках")
+        return false
     end
     return true
 end
