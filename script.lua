@@ -465,15 +465,20 @@ local function phasePlace(ana)
         setStatus("Ошибка: зона источника не найдена — сделай АНАЛИЗ заново")
         return false
     end
-    local zc = zoneCFrame(zone)
-    local src = zoneCFrame(srcZone)
-    setStatus("Моя зона: " .. zone.Name .. " | база: " .. srcZone.Name)
-    warn("[DUPE] zone=" .. zone:GetFullName() .. " | src=" .. srcZone:GetFullName())
+    local bt = getTool("BuildingTool")
+    local placeRF = bt and bt:FindFirstChild("RF")
+    if not placeRF then
+        setStatus("BuildingTool с RF не найден — возьми его в руки")
+        return false
+    end
     local folder = getBlocksFolder(LocalPlayer.Name)
     if not folder then
         setStatus("Ошибка: нет папки блоков")
         return false
     end
+    local zc = zoneCFrame(zone)
+    setStatus("Моя зона: " .. zone.Name .. " | база: " .. srcZone.Name .. " | ставлю в небо")
+    warn("[DUPE] zone=" .. zone:GetFullName() .. " | src=" .. srcZone:GetFullName())
     local seen = snapshot(folder)
     local placed = 0
     local failed = 0
@@ -486,16 +491,10 @@ local function phasePlace(ana)
             break
         end
         do
-            local target = zc * src:ToObjectSpace(e.worldCF)
-            local rel = zc:ToObjectSpace(target)
-            local bt = getTool("BuildingTool")
-            local placeRF = bt and bt:FindFirstChild("RF")
-            if not placeRF then
-                setStatus("BuildingTool с RF не найден — возьми его в руки")
-                return false
-            end
+            local skyCF = CFrame.new(zc.Position.X, 10000 + (i - 1) * 25, zc.Position.Z) * (e.worldCF - e.worldCF.Position)
+            local rel = zc:ToObjectSpace(skyCF)
             local ok = pcall(function()
-                placeRF:InvokeServer(e.name, math.max(1, getBlockID(e.name)), zone, rel, e.anchored, target, false)
+                placeRF:InvokeServer(e.name, math.max(1, getBlockID(e.name)), zone, rel, true, true)
             end)
             if ok then
                 local t0 = os.clock()
@@ -517,6 +516,10 @@ local function phasePlace(ana)
                 placed = placed + 1
             else
                 failed = failed + 1
+                if failed == 1 then
+                    warn("[DUPE] НЕ ВСТАЛ: " .. e.name .. " amt=" .. math.max(1, getBlockID(e.name))
+                        .. string.format(" rel=%.1f,%.1f,%.1f", rel.Position.X, rel.Position.Y, rel.Position.Z))
+                end
             end
             task.wait(BLOCK_DELAY)
         end
@@ -525,7 +528,7 @@ local function phasePlace(ana)
         end
     end
     if placed == 0 then
-        setStatus("Ни один блок не встал — проверь BuildingTool в руках")
+        setStatus("Ни один блок не встал — скинь warn [DUPE] НЕ ВСТАЛ из консоли")
         return false
     end
     return true
@@ -535,6 +538,7 @@ local function phaseScale(ana)
     local zone = getMyZone()
     local srcZone = ana.srcZone
     if not zone or not srcZone or not srcZone.Parent then
+        setStatus("Масштаб: нет зон — блоки остались в небе")
         return false
     end
     local zc = zoneCFrame(zone)
@@ -548,9 +552,11 @@ local function phaseScale(ana)
         if model and model.Parent then
             local pp = blockPPart(model)
             if pp then
-                local d = (pp.Size - e.size).Magnitude
-                if d > 0.05 then
-                    scaleBlock(model, e.size, zc * src:ToObjectSpace(e.worldCF))
+                local targetCF = zc * src:ToObjectSpace(e.worldCF)
+                local dSize = (pp.Size - e.size).Magnitude
+                local dPos = (pp.Position - targetCF.Position).Magnitude
+                if dSize > 0.05 or dPos > 0.1 then
+                    scaleBlock(model, e.size, targetCF)
                     done = done + 1
                     task.wait(0.03)
                 end
