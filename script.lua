@@ -36,9 +36,6 @@ local MAX_BLOCKS = 500
 local PAINT_BATCH = 500
 local TRANSP_BATCH = 100
 local COLLISION_BATCH = 40
-local MACHINE_CAP = 95
-local DUPE_HEIGHT = 1000
-local DUPE_WATCH = 2.5
 local BLOCK_DELAY = 0.08
 
 local TWO_PART = { Rope = true, Spring = true, Bar = true }
@@ -120,7 +117,7 @@ local function getBlocksFolder(who)
     return root:FindFirstChild(who)
 end
 
-local function getMyZone()
+local function zoneOfPlayer(plr)
     local res = nil
     pcall(function()
         for _, z in ipairs(Workspace:GetChildren()) do
@@ -128,13 +125,13 @@ local function getMyZone()
                 local tc = z:FindFirstChild("TeamColor")
                 if tc then
                     local ok, val = pcall(function() return tc.Value end)
-                    if ok and val == LocalPlayer.TeamColor then
+                    if ok and val == plr.TeamColor then
                         res = z
                         break
                     end
                 end
                 local ok2, ztc = pcall(function() return z.TeamColor end)
-                if ok2 and ztc == LocalPlayer.TeamColor then
+                if ok2 and ztc == plr.TeamColor then
                     res = z
                     break
                 end
@@ -144,24 +141,34 @@ local function getMyZone()
     if res then
         return res
     end
-    local byName = nil
     for _, child in ipairs(Workspace:GetChildren()) do
-        if child.Name == (LocalPlayer.TeamColor.Name .. "Zone") then
-            byName = child
+        if child.Name == (plr.TeamColor.Name .. "Zone") then
+            return child
         end
     end
-    return byName
+    return nil
+end
+
+local function getMyZone()
+    return zoneOfPlayer(LocalPlayer)
 end
 
 local function zoneCFrame(zone)
     if not zone then
         return CFrame.new()
     end
-    local pp = zone:FindFirstChild("PrimaryPart") or zone:FindFirstChildWhichIsA("BasePart", true)
-    if pp then
-        return pp.CFrame
+    if zone:IsA("BasePart") then
+        return zone.CFrame
     end
-    return zone:GetPivot()
+    local ok, cf = pcall(function()
+        local c, _ = zone:GetBoundingBox()
+        return c
+    end)
+    if ok and cf then
+        return cf
+    end
+    local pp = zone:FindFirstChildWhichIsA("BasePart")
+    return pp and pp.CFrame or zone:GetPivot()
 end
 
 local warnedOnce = {}
@@ -205,29 +212,6 @@ local function snapshot(folder)
         end
     end
     return map
-end
-
-local function findNewBlocks(folder, before)
-    local out = {}
-    if folder then
-        for _, b in ipairs(folder:GetChildren()) do
-            if not before[b] then
-                out[#out + 1] = b
-            end
-        end
-    end
-    return out
-end
-
-local function waitAlive(seconds)
-    local t0 = os.clock()
-    while os.clock() - t0 < (seconds or 1) do
-        if State.stopFlag then
-            return false
-        end
-        task.wait(0.03)
-    end
-    return true
 end
 
 local function blockPPart(model)
@@ -387,6 +371,7 @@ local function readBuild(plr)
         counts = counts,
         mechCount = mechCount,
         sizeText = sizeText,
+        srcZone = zoneOfPlayer(plr),
         binds = readBindsOf(folder),
     }
 end
@@ -407,30 +392,6 @@ local function computeMissing(ana)
     return list
 end
 
-local function pistonExtend(piston)
-    local char = LocalPlayer.Character
-    if not piston or not char then
-        return false
-    end
-    local ok = pcall(function()
-        local q = ReplicatedStorage:WaitForChild("InputLocalScript", 3):WaitForChild("QueueBlocksRequest", 3)
-        q:FireServer({ { piston, true, false, false, char, true, false, true, true, false } })
-    end)
-    return ok
-end
-
-local function pistonRetract(piston)
-    local char = LocalPlayer.Character
-    if not piston or not char then
-        return false
-    end
-    local ok = pcall(function()
-        local q = ReplicatedStorage:WaitForChild("InputLocalScript", 3):WaitForChild("QueueBlocksRequest", 3)
-        q:FireServer({ { piston, true, false, false, char, true, false, true, false, true } })
-    end)
-    return ok
-end
-
 local function propSet(model, propName, value)
     local tool = getTool("PropertiesTool")
     if not tool then
@@ -442,69 +403,6 @@ local function propSet(model, propName, value)
     end
     return pcall(function()
         rf:InvokeServer(propName, { model }, value)
-    end)
-end
-
-local function forceAnchor(models)
-    local tool = getTool("PropertiesTool")
-    if not tool then
-        return 0
-    end
-    local rf = tool:FindFirstChild("SetPropertieRF") or tool:FindFirstChildWhichIsA("RemoteFunction")
-    if not rf then
-        return 0
-    end
-    local done = 0
-    for i = 1, #models, 50 do
-        local batch = {}
-        for j = i, math.min(i + 49, #models) do
-            batch[#batch + 1] = models[j]
-        end
-        pcall(function()
-            rf:InvokeServer("Anchored", batch, "true")
-        end)
-        for _, m in ipairs(batch) do
-            local pp = blockPPart(m)
-            if pp then
-                pcall(function()
-                    pp.Anchored = true
-                end)
-            end
-        end
-        done = done + #batch
-    end
-    return done
-end
-
-local function placeBlock(name, zone, relCF, anchored, worldCF, secCF)
-    local bt = getTool("BuildingTool")
-    local rf = bt and bt:FindFirstChild("RF")
-    if not rf then
-        warnOnce("noBT_RF", "нет BuildingTool с RF — ставка блоков невозможна")
-        return false
-    end
-    local amt = math.max(1, getBlockID(name))
-    if TWO_PART[name] then
-        return pcall(function()
-            rf:InvokeServer(name, amt, zone, nil, true, worldCF, secCF)
-        end)
-    end
-    return pcall(function()
-        rf:InvokeServer(name, amt, zone, relCF, anchored and true or false, worldCF, false)
-    end)
-end
-
-local function trowelMove(models, oldCF, newCF, op)
-    local tool = getTool("TrowelTool")
-    if not tool then
-        return false
-    end
-    local rf = tool:FindFirstChild("OperationRF") or tool:FindFirstChildWhichIsA("RemoteFunction")
-    if not rf then
-        return false
-    end
-    return pcall(function()
-        rf:InvokeServer(models, oldCF, newCF, op or "Move")
     end)
 end
 
@@ -536,580 +434,6 @@ local function deleteBlock(model)
     end)
 end
 
-local DupeState = {
-    helperPiston = nil,
-    helperBase = nil,
-    woodPart = nil,
-    stackUp = Vector3.new(0, 1, 0),
-    towerTop = 4.0,
-    machineCount = 0,
-    machinePlaced = 0,
-    machineBlocks = {},
-    allPairs = {},
-    platform = nil,
-    keeperConn = nil,
-    oldPlayerCF = nil,
-    oldCamCF = nil,
-}
-
-local function stopKeeper()
-    if DupeState.keeperConn then
-        pcall(function()
-            DupeState.keeperConn:Disconnect()
-        end)
-        DupeState.keeperConn = nil
-    end
-end
-
-local function startKeeper()
-    if DupeState.keeperConn then
-        return
-    end
-    DupeState.keeperConn = RunService.Heartbeat:Connect(function()
-        local hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
-        local plat = DupeState.platform
-        if plat and plat.Parent and hrp and hrp.Parent then
-            local center = plat.Position + Vector3.new(0, 2.5, 0)
-            if (hrp.Position - center).Magnitude > 2 or hrp.Position.Y < plat.Position.Y + 0.5 then
-                hrp.AssemblyLinearVelocity = Vector3.zero
-                hrp.AssemblyAngularVelocity = Vector3.zero
-                hrp.CFrame = CFrame.new(center)
-            end
-        end
-    end)
-    trackConn(DupeState.keeperConn)
-end
-
-local function restorePlayer()
-    stopKeeper()
-    if DupeState.platform then
-        pcall(function()
-            DupeState.platform:Destroy()
-        end)
-        DupeState.platform = nil
-    end
-    local char = LocalPlayer.Character
-    local hrp = char and char:FindFirstChild("HumanoidRootPart")
-    if hrp and DupeState.oldPlayerCF then
-        pcall(function()
-            hrp.Anchored = false
-            hrp.AssemblyLinearVelocity = Vector3.zero
-            hrp.CFrame = DupeState.oldPlayerCF + Vector3.new(0, 4, 0)
-        end)
-    end
-    local cam = Workspace.CurrentCamera
-    if cam then
-        pcall(function()
-            local hum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
-            cam.CameraType = Enum.CameraType.Custom
-            cam.CameraSubject = hum
-            if DupeState.oldCamCF then
-                cam.CFrame = DupeState.oldCamCF
-            end
-        end)
-    end
-end
-
-local function spawnMachine(zone, zc)
-    DupeState.machineCount = DupeState.machineCount + 1
-    local okZ, zs = pcall(function() return zone.Size end)
-    if not okZ or not zs or zs.Z == 0 then
-        local okB, bcf, bsz = pcall(function() return zone:GetBoundingBox() end)
-        zs = (okB and bsz) or Vector3.new(120, 12, 120)
-    end
-    local hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
-    DupeState.oldPlayerCF = DupeState.oldPlayerCF or (hrp and hrp.CFrame)
-    local cam = Workspace.CurrentCamera
-    DupeState.oldCamCF = DupeState.oldCamCF or (cam and cam.CFrame)
-    local playerRel = hrp and zc:PointToObjectSpace(hrp.Position) or Vector3.new(0, 0, zs.Z * 0.4)
-    local backSignZ = (playerRel.Z >= 0) and 1 or -1
-    local backZ = backSignZ * (zs.Z / 2 - 5)
-    local colX = Vector3.new(backSignZ, 0, 0)
-    local colY = Vector3.new(0, 0, backSignZ)
-    local colZ = Vector3.new(0, -1, 0)
-    local pistonRel = CFrame.fromMatrix(Vector3.new(0, DUPE_HEIGHT, backZ), colX, colY, colZ)
-    local pistonWorld = zc * pistonRel
-    local folder = getBlocksFolder(LocalPlayer.Name)
-    local beforeP = snapshot(folder)
-    if not placeBlock("Piston", zone, pistonRel, true, pistonWorld) then
-        return false
-    end
-    local t0 = os.clock()
-    DupeState.helperPiston = nil
-    while os.clock() - t0 < 1.5 do
-        for _, b in ipairs(findNewBlocks(folder, beforeP)) do
-            if b.Name == "Piston" then
-                DupeState.helperPiston = b
-            end
-        end
-        if DupeState.helperPiston then
-            break
-        end
-        task.wait()
-    end
-    local piston = DupeState.helperPiston
-    local pistonPart = piston and blockPPart(piston)
-    if not piston or not pistonPart then
-        warnOnce("noPistonSpawn", "Piston не появился после ставки — машина не собрана")
-        return false
-    end
-    propSet(piston, "Piston length", "10.5")
-    propSet(piston, "Piston speed", "600")
-    local topPart = piston:FindFirstChild("TopPart") or piston:FindFirstChild("TopPart", true) or pistonPart
-    if topPart and topPart ~= pistonPart then
-        pcall(function()
-            topPart.Anchored = false
-            topPart.CanCollide = false
-        end)
-        propSet(piston, "Anchored", false)
-        propSet(piston, "Collision", false)
-    end
-    pistonRetract(piston)
-    task.wait(0.05)
-    if not DupeState.platform or not DupeState.platform.Parent then
-        local plat = Instance.new("Part")
-        plat.Name = "DUPE_Platform"
-        plat.Size = Vector3.new(14, 1, 14)
-        plat.Anchored = true
-        plat.Transparency = 0.6
-        plat.Color = Color3.fromRGB(0, 170, 255)
-        plat.CanCollide = true
-        plat.Parent = Workspace
-        DupeState.platform = plat
-    end
-    DupeState.platform.CFrame = CFrame.new(pistonPart.Position + Vector3.new(0, -1, 4))
-    if hrp then
-        pcall(function()
-            hrp.Anchored = false
-            hrp.AssemblyLinearVelocity = Vector3.zero
-            hrp.AssemblyAngularVelocity = Vector3.zero
-            hrp.CFrame = CFrame.new(pistonPart.Position + Vector3.new(0, 2.5, 4))
-        end)
-    end
-    startKeeper()
-    if cam and pistonPart then
-        pcall(function()
-            cam.CameraSubject = pistonPart
-            local pp = pistonPart.Position
-            cam.CFrame = CFrame.new(pp + Vector3.new(18, 10, 18), pp)
-        end)
-    end
-    local topSizeX = (topPart and topPart.Size and topPart.Size.X) or 2
-    local offset = topSizeX / 2 + 1
-    local woodRel = CFrame.new(-offset, 0, 0)
-    local beforeW = snapshot(folder)
-    if not placeBlock("WoodBlock", topPart, woodRel, false, topPart.CFrame * woodRel) then
-        return false
-    end
-    t0 = os.clock()
-    DupeState.helperBase = nil
-    while os.clock() - t0 < 1.5 do
-        for _, b in ipairs(findNewBlocks(folder, beforeW)) do
-            if b.Name == "WoodBlock" then
-                DupeState.helperBase = b
-            end
-        end
-        if DupeState.helperBase then
-            break
-        end
-        task.wait()
-    end
-    local wood = DupeState.helperBase
-    local woodPart = wood and blockPPart(wood)
-    if not wood or not woodPart then
-        warnOnce("noWood", "WoodBlock машины не найден — дюп невозможен")
-        return false
-    end
-    DupeState.woodPart = woodPart
-    local addHeight = 6
-    local woodCF = woodPart.CFrame
-    local upIn = woodCF:VectorToObjectSpace(Vector3.new(0, 1, 0))
-    local absX, absY, absZ = math.abs(upIn.X), math.abs(upIn.Y), math.abs(upIn.Z)
-    local newSize, newCF
-    if absY >= absX and absY >= absZ then
-        local s = (upIn.Y >= 0) and 1 or -1
-        newSize = Vector3.new(2, 2 + addHeight, 2)
-        newCF = woodCF * CFrame.new(0, s * addHeight / 2, 0)
-        DupeState.stackUp = Vector3.new(0, s, 0)
-    elseif absZ >= absX and absZ >= absY then
-        local s = (upIn.Z >= 0) and 1 or -1
-        newSize = Vector3.new(2, 2, 2 + addHeight)
-        newCF = woodCF * CFrame.new(0, 0, s * addHeight / 2)
-        DupeState.stackUp = Vector3.new(0, 0, s)
-    else
-        local s = (upIn.X >= 0) and 1 or -1
-        newSize = Vector3.new(2 + addHeight, 2, 2)
-        newCF = woodCF * CFrame.new(s * addHeight / 2, 0, 0)
-        DupeState.stackUp = Vector3.new(s, 0, 0)
-    end
-    scaleBlock(wood, newSize, newCF)
-    DupeState.towerTop = 4.0
-    DupeState.machinePlaced = 0
-    DupeState.machineBlocks = {}
-    return true
-end
-
-local function finalizeMachine()
-    local piston = DupeState.helperPiston
-    if piston then
-        pistonExtend(piston)
-        task.wait(0.06)
-    end
-    local all = {}
-    for _, m in ipairs(DupeState.machineBlocks) do
-        all[#all + 1] = m
-    end
-    if #all > 0 then
-        forceAnchor(all)
-    end
-    task.wait(0.05)
-    if DupeState.helperBase then
-        deleteBlock(DupeState.helperBase)
-        DupeState.helperBase = nil
-        DupeState.woodPart = nil
-    end
-    if piston then
-        deleteBlock(piston)
-        DupeState.helperPiston = nil
-    end
-    local t0 = os.clock()
-    while os.clock() - t0 < 1 do
-        if getRealBlockCount("Piston") >= 1 and getRealBlockCount("WoodBlock") >= 1 then
-            break
-        end
-        task.wait(0.03)
-    end
-    DupeState.machinePlaced = 0
-    DupeState.machineBlocks = {}
-end
-
-local function pistonDupe(ana)
-    local zone = getMyZone()
-    if not zone then
-        setStatus("Ошибка: твоя зона не найдена (TeamColor=" .. tostring(LocalPlayer.TeamColor) .. ")")
-        return false
-    end
-    local zc = zoneCFrame(zone)
-    if getRealBlockCount("Piston") < 1 or getRealBlockCount("WoodBlock") < 1 then
-        setStatus("Нужны Piston и WoodBlock (по 1 шт) — купи вручную")
-        return false
-    end
-    DupeState.allPairs = {}
-    for _, miss in ipairs(State.missing) do
-        if State.stopFlag then
-            break
-        end
-        if miss.have < 1 then
-            setStatus(miss.name .. ": 0 шт — купи 1 вручную, дюпу нужно от чего размножаться")
-            waitAlive(1)
-        else
-            local targets = {}
-            for _, e in ipairs(ana.flat) do
-                if e.name == miss.name and not e.preBlock then
-                    targets[#targets + 1] = e
-                end
-            end
-            if #targets == 0 then
-                setStatus("Дюп " .. miss.name .. ": нечего копировать")
-            else
-                setStatus("Дюп " .. miss.name .. ": нужно " .. #targets)
-                if not spawnMachine(zone, zc) then
-                    for retry = 1, 3 do
-                        if State.stopFlag then
-                            break
-                        end
-                        waitAlive(0.15)
-                        if spawnMachine(zone, zc) then
-                            break
-                        end
-                    end
-                end
-                if not DupeState.helperPiston then
-                    setStatus("Дюп: не удалось поставить машину (нужен Piston+WoodBlock)")
-                    break
-                end
-                local placed, fails = 0, 0
-                while placed < #targets and not State.stopFlag do
-                    if DupeState.machinePlaced >= MACHINE_CAP or not DupeState.helperPiston then
-                        finalizeMachine()
-                        local ok = false
-                        for retry = 1, 3 do
-                            if spawnMachine(zone, zc) then
-                                ok = true
-                                break
-                            end
-                            waitAlive(0.1)
-                        end
-                        if not ok then
-                            break
-                        end
-                    end
-                    local have = getRealBlockCount(miss.name)
-                    if have < 1 then
-                        local t0 = os.clock()
-                        while os.clock() - t0 < DUPE_WATCH do
-                            have = getRealBlockCount(miss.name)
-                            if have >= 1 then
-                                break
-                            end
-                            task.wait()
-                        end
-                        if have < 1 then
-                            break
-                        end
-                    end
-                    local remainType = #targets - placed
-                    local remainMachine = MACHINE_CAP - DupeState.machinePlaced
-                    local batchSize = math.min(have, remainType, remainMachine)
-                    local folder = getBlocksFolder(LocalPlayer.Name)
-                    local before = snapshot(folder)
-                    local blkH = 2
-                    local top = DupeState.towerTop or 4
-                    for k = 1, batchSize do
-                        local off = top + blkH / 2 - 0.05
-                        top = top + blkH - 0.05
-                        local relCF = CFrame.new(DupeState.stackUp * off)
-                        local wood = DupeState.woodPart
-                        local woodCF = wood and wood.CFrame
-                        if not woodCF then
-                            warnOnce("noWoodCF", "нет woodCF — блоки на башню не ставятся")
-                        end
-                        if woodCF then
-                            local towerRF = DupeState.buildRF
-                            if not towerRF or not towerRF.Parent then
-                                local bt = getTool("BuildingTool")
-                                towerRF = bt and bt:FindFirstChild("RF")
-                                DupeState.buildRF = towerRF
-                            end
-                            if towerRF then
-                                task.spawn(function()
-                                    pcall(function()
-                                        towerRF:InvokeServer(miss.name, math.max(1, getBlockID(miss.name)), wood, relCF, false, woodCF * relCF, false)
-                                    end)
-                                end)
-                            end
-                        end
-                    end
-                    local got = {}
-                    local t0 = os.clock()
-                    while os.clock() - t0 < 1.5 do
-                        for _, b in ipairs(folder:GetChildren()) do
-                            if b.Name == miss.name and not before[b] then
-                                local bp = blockPPart(b)
-                                if bp then
-                                    local isNew = true
-                                    for _, g in ipairs(got) do
-                                        if g == b then
-                                            isNew = false
-                                            break
-                                        end
-                                    end
-                                    if isNew then
-                                        got[#got + 1] = b
-                                    end
-                                end
-                            end
-                        end
-                        if #got >= batchSize then
-                            break
-                        end
-                        task.wait()
-                    end
-                    if #got > 0 then
-                        fails = 0
-                        for _, b in ipairs(got) do
-                            placed = placed + 1
-                            DupeState.machinePlaced = DupeState.machinePlaced + 1
-                            DupeState.towerTop = (DupeState.towerTop or 4) + blkH - 0.05
-                            DupeState.machineBlocks[#DupeState.machineBlocks + 1] = b
-                            local entry = targets[placed]
-                            if entry then
-                                entry.preBlock = b
-                                DupeState.allPairs[#DupeState.allPairs + 1] = { block = b, entry = entry }
-                            end
-                        end
-                        pistonExtend(DupeState.helperPiston)
-                        task.wait(0.1)
-                        if DupeState.machinePlaced < MACHINE_CAP and placed < #targets then
-                            pistonRetract(DupeState.helperPiston)
-                            task.wait(0.1)
-                        end
-                        setStatus(string.format("Дюп %s: %d/%d", miss.name, placed, #targets))
-                    else
-                        fails = fails + 1
-                        warnOnce("batchFail_" .. miss.name, "блоки " .. miss.name .. " не ставятся на башню (попытка " .. fails .. ")")
-                        task.wait(0.4)
-                        if fails >= 3 or getRealBlockCount(miss.name) == 0 then
-                            break
-                        end
-                    end
-                end
-                finalizeMachine()
-            end
-        end
-    end
-    restorePlayer()
-    setStatus("Дюп готов: " .. #DupeState.allPairs .. " блоков. Раскидываю по местам...")
-    return true
-end
-
-local function placeDupedBlocks(ana)
-    if #DupeState.allPairs == 0 then
-        return 0
-    end
-    local toFreeze = {}
-    for _, pair in ipairs(DupeState.allPairs) do
-        toFreeze[#toFreeze + 1] = pair.block
-    end
-    for _, e in ipairs(ana.flat) do
-        if e.preBlock then
-            toFreeze[#toFreeze + 1] = e.preBlock
-        end
-    end
-    forceAnchor(toFreeze)
-    local moved = {}
-    for j, pair in ipairs(DupeState.allPairs) do
-        if State.stopFlag then
-            break
-        end
-        local blk = pair.block
-        local entry = pair.entry
-        if blk and blk.Parent and entry then
-            local curCF = blk:GetPivot()
-            local targetCF = entry.worldCF
-            local dist = (curCF.Position - targetCF.Position).Magnitude
-            local angDiff = (curCF.LookVector - targetCF.LookVector).Magnitude
-            if dist > 0.05 or angDiff > 0.02 then
-                moved[#moved + 1] = blk
-                task.spawn(function()
-                    pcall(function()
-                        trowelMove({ blk }, curCF, targetCF, "Move")
-                    end)
-                end)
-                task.wait(0.015)
-            end
-        end
-        if j % 50 == 0 or j == #DupeState.allPairs then
-            setStatus("Раскидка: " .. j .. "/" .. #DupeState.allPairs)
-        end
-    end
-    task.wait(0.35)
-    for i = 1, #moved, 25 do
-        local batch = {}
-        for j = i, math.min(i + 24, #moved) do
-            batch[#batch + 1] = moved[j]
-        end
-        if #batch > 0 then
-            local pivot = batch[1]:GetPivot()
-            task.spawn(function()
-                pcall(function()
-                    trowelMove(batch, pivot, pivot, "Rotate")
-                end)
-            end)
-            task.wait(0.03)
-        end
-    end
-    forceAnchor(toFreeze)
-    setStatus("Раскидка готова")
-    return #moved
-end
-
-local INF_SIZE_A = Vector3.new(251.79899597168, 1.1754999560161e-38, 298.99996948242)
-local INF_SIZE_B = Vector3.new(298.99996948242, 1.1754999560161e-38, 251.79899597168)
-local INF_Y = -3.0000000054978e38
-
-local function infDupe(ana)
-    local zone = getMyZone()
-    if not zone then
-        setStatus("Ошибка: твоя зона не найдена (TeamColor=" .. tostring(LocalPlayer.TeamColor) .. ")")
-        return false
-    end
-    local zc = zoneCFrame(zone)
-    local bt = getTool("BuildingTool")
-    local btRF = bt and (bt:FindFirstChild("RF") or bt:FindFirstChildWhichIsA("RemoteFunction"))
-    local st = getTool("ScalingTool")
-    local stRF = st and (st:FindFirstChild("RF") or st:FindFirstChildWhichIsA("RemoteFunction"))
-    if not btRF or not stRF then
-        setStatus("INF дюп: нужны BuildingTool и ScalingTool")
-        return false
-    end
-    local folder = getBlocksFolder(LocalPlayer.Name)
-    if not folder then
-        setStatus("INF дюп: не нашёл папку блоков")
-        return false
-    end
-    local zonePos = zc.Position
-    local infSize = INF_SIZE_A
-    if math.abs(zc.LookVector.X) > 0.5 then
-        infSize = INF_SIZE_B
-    end
-    local infCF = CFrame.new(zonePos.X, INF_Y, zonePos.Z)
-    for _, miss in ipairs(State.missing) do
-        if State.stopFlag then
-            break
-        end
-        local targets = 0
-        for _, e in ipairs(ana.flat) do
-            if e.name == miss.name then
-                targets = targets + 1
-            end
-        end
-        local have = getRealBlockCount(miss.name)
-        local missing = targets - have
-        if missing <= 0 then
-            setStatus(miss.name .. ": хватает (" .. have .. " шт)")
-        else
-            local scaleCalls = math.max(1, math.ceil(missing / 4) + 1)
-            setStatus("INF " .. miss.name .. ": +" .. missing .. " (" .. scaleCalls .. " скейлов)")
-            local got = 0
-            for n = 1, scaleCalls do
-                if State.stopFlag then
-                    break
-                end
-                local before = snapshot(folder)
-                pcall(function()
-                    btRF:InvokeServer(miss.name, math.max(1, getBlockID(miss.name)), zone, CFrame.new(0, INF_Y, 0), true)
-                end)
-                local dupBlock = nil
-                local t0 = os.clock()
-                while os.clock() - t0 < 2 and not dupBlock do
-                    for _, b in ipairs(findNewBlocks(folder, before)) do
-                        if b.Name == miss.name then
-                            dupBlock = b
-                            break
-                        end
-                    end
-                    task.wait()
-                end
-                if not dupBlock then
-                    warnOnce("infNoBlock_" .. miss.name, "INF: блок не заспавнился за миром")
-                else
-                    task.spawn(function()
-                        pcall(function()
-                            stRF:InvokeServer(dupBlock, infSize, infCF)
-                        end)
-                    end)
-                    got = got + 1
-                end
-                task.wait(0.1)
-                if n % 5 == 0 or n == scaleCalls then
-                    setStatus("INF " .. miss.name .. ": скейл " .. n .. "/" .. scaleCalls .. ", есть " .. getRealBlockCount(miss.name))
-                end
-            end
-            local t0 = os.clock()
-            while os.clock() - t0 < 8 do
-                if getRealBlockCount(miss.name) >= targets then
-                    break
-                end
-                task.wait(0.2)
-            end
-            setStatus("INF " .. miss.name .. ": готово, есть " .. getRealBlockCount(miss.name) .. "/" .. targets .. " (скейлов " .. got .. ")")
-        end
-    end
-    setStatus("INF дюп завершён. Жми НАЧАТЬ БИЛД")
-    return true
-end
-
 local function clearMyZone(folder)
     if not folder then
         return 0
@@ -1136,7 +460,15 @@ local function phasePlace(ana)
         setStatus("Ошибка: зона не найдена (TeamColor=" .. tostring(LocalPlayer.TeamColor) .. ")")
         return false
     end
+    local srcZone = ana.srcZone
+    if not srcZone or not srcZone.Parent then
+        setStatus("Ошибка: зона источника не найдена — сделай АНАЛИЗ заново")
+        return false
+    end
     local zc = zoneCFrame(zone)
+    local src = zoneCFrame(srcZone)
+    setStatus("Моя зона: " .. zone.Name .. " | база: " .. srcZone.Name)
+    warn("[DUPE] zone=" .. zone:GetFullName() .. " | src=" .. srcZone:GetFullName())
     local folder = getBlocksFolder(LocalPlayer.Name)
     if not folder then
         setStatus("Ошибка: нет папки блоков")
@@ -1153,10 +485,8 @@ local function phasePlace(ana)
             setStatus("Лимит " .. MAX_BLOCKS .. " блоков достигнут")
             break
         end
-        if e.preBlock and e.preBlock.Parent then
-            placed = placed + 1
-        else
-            local target = e.worldCF
+        do
+            local target = zc * src:ToObjectSpace(e.worldCF)
             local rel = zc:ToObjectSpace(target)
             local bt = getTool("BuildingTool")
             local placeRF = bt and bt:FindFirstChild("RF")
@@ -1202,18 +532,25 @@ local function phasePlace(ana)
 end
 
 local function phaseScale(ana)
+    local zone = getMyZone()
+    local srcZone = ana.srcZone
+    if not zone or not srcZone or not srcZone.Parent then
+        return false
+    end
+    local zc = zoneCFrame(zone)
+    local src = zoneCFrame(srcZone)
     local done = 0
     for i, e in ipairs(ana.flat) do
         if State.stopFlag then
             return false
         end
-        local model = e.preBlock and e.preBlock.Parent and e.preBlock or e.placedBlock
+        local model = e.placedBlock
         if model and model.Parent then
             local pp = blockPPart(model)
             if pp then
                 local d = (pp.Size - e.size).Magnitude
                 if d > 0.05 then
-                    scaleBlock(model, e.size, e.worldCF)
+                    scaleBlock(model, e.size, zc * src:ToObjectSpace(e.worldCF))
                     done = done + 1
                     task.wait(0.03)
                 end
@@ -1230,7 +567,7 @@ end
 local function phasePaint(ana)
     local pairsList = {}
     for _, e in ipairs(ana.flat) do
-        local model = e.preBlock and e.preBlock.Parent and e.preBlock or e.placedBlock
+        local model = e.placedBlock
         if model and model.Parent then
             local pp = blockPPart(model)
             if pp and (pp.Color - e.color).Magnitude > 0.01 then
@@ -1269,7 +606,7 @@ local function phasePaint(ana)
 end
 
 local function modelOf(e)
-    return e.preBlock and e.preBlock.Parent and e.preBlock or e.placedBlock
+    return e.placedBlock
 end
 
 local function phaseProps(ana)
@@ -2195,31 +1532,9 @@ function buyMissingOne(m)
     updateGold()
 end
 
-local dupeBtn2 = new("TextButton", {
-    Size = UDim2.new(1, 0, 0, 32),
-    Position = UDim2.new(0, 0, 0, 0),
-    BackgroundColor3 = THEME.Accent,
-    Text = "ДЮП ПОРШНЯМИ",
-    TextColor3 = Color3.fromRGB(20, 20, 20),
-    Font = THEME.FontBold,
-    TextSize = 12,
-    ZIndex = 4,
-}, pageDupe)
-corner(8, dupeBtn2)
-local infBtn = new("TextButton", {
-    Size = UDim2.new(1, 0, 0, 32),
-    Position = UDim2.new(0, 0, 0, 40),
-    BackgroundColor3 = THEME.AccentDim,
-    Text = "INF ДЮП",
-    TextColor3 = THEME.Text,
-    Font = THEME.FontBold,
-    TextSize = 12,
-    ZIndex = 4,
-}, pageDupe)
-corner(8, infBtn)
 local clearBtn = new("TextButton", {
     Size = UDim2.new(1, 0, 0, 30),
-    Position = UDim2.new(0, 0, 0, 80),
+    Position = UDim2.new(0, 0, 0, 0),
     BackgroundColor3 = THEME.CardLine,
     Text = "ОЧИСТИТЬ ЗОНУ",
     TextColor3 = THEME.Text,
@@ -2230,7 +1545,7 @@ local clearBtn = new("TextButton", {
 corner(8, clearBtn)
 local stopBtn = new("TextButton", {
     Size = UDim2.new(1, 0, 0, 30),
-    Position = UDim2.new(0, 0, 0, 118),
+    Position = UDim2.new(0, 0, 0, 38),
     BackgroundColor3 = THEME.Bad,
     Text = "СТОП",
     TextColor3 = THEME.Text,
@@ -2241,9 +1556,9 @@ local stopBtn = new("TextButton", {
 corner(8, stopBtn)
 new("TextLabel", {
     Size = UDim2.new(1, 0, 0, 40),
-    Position = UDim2.new(0, 0, 0, 156),
+    Position = UDim2.new(0, 0, 0, 76),
     BackgroundTransparency = 1,
-    Text = "При дюпе тебя телепортирует к машине — увидишь весь процесс. Сначала выбери игрока и нажми АНАЛИЗ.",
+    Text = "Очищает твою зону от блоков. СТОП останавливает копирование и билд.",
     TextColor3 = THEME.Dim,
     Font = THEME.Font,
     TextSize = 10,
@@ -2348,9 +1663,7 @@ local function setBusy(v)
     State.busy = v
     analyzeBtn.AutoButtonColor = not v
     dupeBtn.AutoButtonColor = not v
-    dupeBtn2.AutoButtonColor = not v
     buildBtn.AutoButtonColor = not v
-    infBtn.AutoButtonColor = not v
 end
 
 local function runAsync(fn)
@@ -2413,15 +1726,7 @@ dupeBtn.MouseButton1Click:Connect(function()
         local ana = State.analysis
         State.missing = computeMissing(ana)
         if #State.missing > 0 then
-            setStatus("Не хватает " .. #State.missing .. " видов блоков — сначала дюпаю поршнями...")
-            local ok = pistonDupe(ana)
-            if ok then
-                placeDupedBlocks(ana)
-            end
-            State.missing = computeMissing(ana)
-            if #State.missing > 0 then
-                setStatus("После дюпа всё ещё не хватает " .. #State.missing .. " видов — ставлю что есть")
-            end
+            setStatus("Не хватает " .. #State.missing .. " видов блоков — докупи зелёными кнопками, ставлю что есть")
         end
         setStatus("Фаза: размещение")
         if not phasePlace(ana) then
@@ -2465,35 +1770,6 @@ buildBtn.MouseButton1Click:Connect(function()
     end)
 end)
 
-dupeBtn2.MouseButton1Click:Connect(function()
-    if State.busy then
-        return
-    end
-    if not State.analysis then
-        setStatus("Сначала сделай АНАЛИЗ")
-        return
-    end
-    runAsync(function()
-        local ok = pistonDupe(State.analysis)
-        if ok then
-            placeDupedBlocks(State.analysis)
-        end
-    end)
-end)
-
-infBtn.MouseButton1Click:Connect(function()
-    if State.busy then
-        return
-    end
-    if not State.analysis then
-        setStatus("Сначала сделай АНАЛИЗ")
-        return
-    end
-    runAsync(function()
-        infDupe(State.analysis)
-    end)
-end)
-
 clearBtn.MouseButton1Click:Connect(function()
     if State.busy then
         return
@@ -2527,7 +1803,6 @@ getgenv().BABFT_DUPE_UNLOAD = function()
         end)
     end
     State.conns = {}
-    restorePlayer()
     if State.gui then
         pcall(function()
             State.gui:Destroy()
