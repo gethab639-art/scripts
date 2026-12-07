@@ -180,36 +180,13 @@ end
 local function waitAlive()
     local ch = player.Character
     if ch and ch:FindFirstChild("Humanoid") and ch:FindFirstChild("HumanoidRootPart") then
-        return ch
+        local dead = false
+        pcall(function() dead = ch.Humanoid.Health <= 0 end)
+        if not dead then return ch end
     end
     player.CharacterAdded:Wait()
     task.wait(0.5)
     return player.Character
-end
-
-local function getTool(name)
-    local ch = player.Character
-    if ch and ch:FindFirstChild(name) then return ch:FindFirstChild(name) end
-    for _ = 1, 3 do
-        local bp = backpackOf()
-        local b = bp and bp:FindFirstChild(name)
-        if not b then break end
-        ch = player.Character
-        if ch and ch:FindFirstChild("Humanoid") then
-            pcall(function() ch.Humanoid:UnequipTools() end)
-            ch.Humanoid:EquipTool(b)
-            local t0 = os.clock()
-            while os.clock() - t0 < 1.5 do
-                ch = player.Character
-                if ch and ch:FindFirstChild(name) then return ch:FindFirstChild(name) end
-                task.wait(0.05)
-            end
-        else
-            task.wait(0.2)
-        end
-    end
-    ch = player.Character
-    return ch and ch:FindFirstChild(name)
 end
 
 local THEME = {
@@ -225,6 +202,50 @@ local THEME = {
     Dim     = Color3.fromRGB(170, 152, 132),
     Outline = Color3.fromRGB(78, 58, 38),
 }
+
+local function setStatus(txt, color)
+    State.lastAct = os.clock()
+    if State.statusLabel then
+        State.statusLabel.Text = txt
+        State.statusLabel.TextColor3 = color or THEME.Text
+    end
+end
+
+local function getTool(name)
+    for _ = 1, 8 do
+        local ch = waitAlive()
+        if ch and ch:FindFirstChild(name) then return ch:FindFirstChild(name) end
+        State.lastAct = os.clock()
+        local bp = backpackOf()
+        local b = bp and bp:FindFirstChild(name)
+        if not b and bp then
+            b = bp:WaitForChild(name, 1.5)
+        end
+        if b then
+            ch = player.Character
+            if ch and ch:FindFirstChild("Humanoid") then
+                pcall(function() ch.Humanoid:UnequipTools() end)
+                task.wait(0.05)
+                pcall(function() ch.Humanoid:EquipTool(b) end)
+                local t0 = os.clock()
+                while os.clock() - t0 < 1.5 do
+                    ch = player.Character
+                    if ch and ch:FindFirstChild(name) then return ch:FindFirstChild(name) end
+                    task.wait(0.05)
+                end
+                pcall(function()
+                    ch = player.Character
+                    if ch and b.Parent then b.Parent = ch end
+                end)
+                ch = player.Character
+                if ch and ch:FindFirstChild(name) then return ch:FindFirstChild(name) end
+            end
+        end
+        task.wait(0.2)
+    end
+    setStatus("Не взялся инструмент " .. name .. ", пробую ещё раз через кнопку", THEME.Danger)
+    return player.Character and player.Character:FindFirstChild(name)
+end
 
 local conns = State.conns
 local function trackConn(c)
@@ -395,14 +416,6 @@ local statusLabel = new("TextLabel", {
     TextYAlignment = Enum.TextYAlignment.Center,
 }, topBar)
 State.statusLabel = statusLabel
-
-local function setStatus(txt, color)
-    State.lastAct = os.clock()
-    if State.statusLabel then
-        State.statusLabel.Text = txt
-        State.statusLabel.TextColor3 = color or THEME.Text
-    end
-end
 
 local tabRow = new("Frame", {
     Size = UDim2.new(1, -16, 0, 34),
@@ -969,7 +982,7 @@ local function fillTypeList(counts, colors)
             TextTruncate = Enum.TextTruncate.AtEnd,
         }, rowF)
         new("TextLabel", {
-            Size = UDim2.fromOffset(38, 18),
+            Size = UDim2.new(0, 38, 0, 18),
             Position = UDim2.new(1, -40, 0, 0),
             BackgroundTransparency = 1,
             Text = pct .. "%",
@@ -1087,11 +1100,11 @@ refreshOptions = function()
     local names = {}
     OPT2REAL = {}
     for _, pl in ipairs(Players:GetPlayers()) do
-        if pl ~= player then
-            local disp = pl.Name .. " [" .. teamNameOf(pl) .. "] " .. countBlocksOf(pl.Name)
-            OPT2REAL[disp] = pl.Name
-            table.insert(names, disp)
-        end
+        local tag = ""
+        if pl == player then tag = " (ты)" end
+        local disp = pl.Name .. tag .. " [" .. teamNameOf(pl) .. "] " .. countBlocksOf(pl.Name)
+        OPT2REAL[disp] = pl.Name
+        table.insert(names, disp)
     end
     table.sort(names)
     pcall(function() plrDrop:Set(names) end)
@@ -1277,6 +1290,7 @@ end
 local function readBuild(plrName)
     local folder = blocksFolderOf(plrName)
     if not folder then return nil end
+
     local entries = {}
     local blockToId = {}
     local idc = 0
