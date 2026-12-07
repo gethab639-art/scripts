@@ -2247,4 +2247,872 @@ local function dupeBlockScale(name, need)
     setStatus("Дюп " .. name .. ": масштаб " .. calls .. " вызовов")
     for i = 1, calls do
         task.spawn(function()
-            pcall(function() scaleRF:InvokeServer(dup
+            pcall(function() scaleRF:InvokeServer(dupBlock, dupeSize, dupeCF) end)
+        end)
+        task.wait(0.03)
+        if i % 10 == 0 then State.lastAct = os.clock() end
+    end
+    local got = false
+    local t1 = os.clock()
+    setStatus("Дюп " .. name .. ": жду реакцию сервера...")
+    while os.clock() - t1 < 3 do
+        if getBlockAmount(name) > have then
+            got = true
+            break
+        end
+        task.wait(0.1)
+        State.lastAct = os.clock()
+    end
+    pcall(function()
+        local dt = getTool("DeleteTool") or getTool("DeletingTool")
+        local delRF = dt and dt:FindFirstChild("RF")
+        if delRF and dupBlock.Parent then delRF:InvokeServer(dupBlock) end
+    end)
+    return got
+end
+
+local function isRegularName(name)
+    if type(name) ~= "string" then return false end
+    return string.find(string.lower(name), "block", 1, true) ~= nil
+end
+
+local function dupeBlockPiston(name, need)
+    local myZone = zoneOf(player)
+    if not myZone then return 0 end
+    if getBlockAmount(name) < 1 then return 0 end
+    if getBlockAmount("Piston") < 1 or getBlockAmount("WoodBlock") < 1 then return 0 end
+    local bt = getTool("BuildingTool")
+    local placeRF = bt and bt:FindFirstChild("RF")
+    if not placeRF then return 0 end
+    local f = ownBlocksFolder()
+    if not f then return 0 end
+    local ch = waitAlive()
+    local hrp = ch and ch:FindFirstChild("HumanoidRootPart")
+    if not hrp then return 0 end
+    local zoneCF, zoneSize = zoneBoundsOf(myZone)
+    if not zoneCF or not zoneSize then return 0 end
+    local oldHRP = hrp.CFrame
+    local halfZ = zoneSize.Z / 2
+    local playerRel = zoneCF:PointToObjectSpace(hrp.Position)
+    local backSignZ = (playerRel.Z >= 0) and 1 or -1
+    local backZ = backSignZ * (halfZ - 5)
+    local colX = Vector3.new(backSignZ, 0, 0)
+    local colY = Vector3.new(0, 0, backSignZ)
+    local colZ = Vector3.new(0, -1, 0)
+    local MAX_PER_MACHINE = 95
+    local standPlatform = nil
+    local keeperConn = nil
+
+    local function stopKeeper()
+        if keeperConn then
+            pcall(function() keeperConn:Disconnect() end)
+            keeperConn = nil
+        end
+    end
+
+    local function startKeeper()
+        if keeperConn then return end
+        keeperConn = RunService.Heartbeat:Connect(function()
+            if standPlatform and standPlatform.Parent and hrp and hrp.Parent then
+                local center = standPlatform.Position + Vector3.new(0, 2.5, 0)
+                if hrp.Anchored then hrp.Anchored = false end
+                if (hrp.Position - center).Magnitude > 2.0 then
+                    hrp.AssemblyLinearVelocity = Vector3.zero
+                    hrp.AssemblyAngularVelocity = Vector3.zero
+                    hrp.CFrame = CFrame.new(center)
+                end
+            end
+        end)
+    end
+
+    local function restorePlayer()
+        stopKeeper()
+        if standPlatform then
+            pcall(function() standPlatform:Destroy() end)
+            standPlatform = nil
+        end
+        pcall(function()
+            hrp.Anchored = false
+            hrp.AssemblyLinearVelocity = Vector3.zero
+            hrp.AssemblyAngularVelocity = Vector3.zero
+            hrp.CFrame = oldHRP + Vector3.new(0, 4, 0)
+        end)
+    end
+
+    local function fireQueue(piston, extend)
+        pcall(function()
+            local rs = game:GetService("ReplicatedStorage")
+            local ils = rs:FindFirstChild("InputLocalScript") or rs:WaitForChild("InputLocalScript", 2)
+            if not ils then return end
+            local q = ils:WaitForChild("QueueBlocksRequest", 2)
+            if not q then return end
+            local char = player.Character or ch
+            if extend then
+                q:FireServer({{piston, true, false, false, char, true, false, true, true, false}})
+            else
+                q:FireServer({{piston, true, false, false, char, true, false, true, false, true}})
+            end
+        end)
+    end
+
+    local function repickTool()
+        local bTool = nil
+        pcall(function()
+            local bp = backpackOf()
+            bTool = player.Character:FindFirstChild("BuildingTool") or (bp and bp:FindFirstChild("BuildingTool"))
+        end)
+        if bTool then
+            pcall(function()
+                local bp2 = backpackOf()
+                if not bp2 then return end
+                bTool.Parent = bp2
+                task.wait()
+                bTool.Parent = player.Character
+                task.wait()
+                placeRF = bTool:FindFirstChild("RF")
+            end)
+        end
+    end
+
+    local function snapBefore(map)
+        for _, b in ipairs(f:GetChildren()) do map[b] = true end
+    end
+
+    local function waitNew(nm, beforeMap, maxWait)
+        local t0 = os.clock()
+        while os.clock() - t0 < (maxWait or 1.5) do
+            for _, b in ipairs(f:GetChildren()) do
+                if b.Name == nm and not beforeMap[b] then return b end
+            end
+            task.wait(0.03)
+        end
+        return nil
+    end
+
+    local function forceAnchor(blocks)
+        local prTool = getTool("PropertiesTool")
+        local propRF = prTool and (prTool:FindFirstChild("SetPropertieRF") or prTool:FindFirstChild("RF"))
+        for _, b in ipairs(blocks) do
+            if b and b.Parent and b:FindFirstChild("PPart") then
+                pcall(function() b.PPart.Anchored = true end)
+                if propRF then
+                    pcall(function() propRF:InvokeServer("Anchored", {b}, "true") end)
+                end
+            end
+        end
+    end
+
+    local function spawnMachine(elevY)
+        setStatus("Дюп " .. name .. ": поршень и шток...")
+        local pistonCF = CFrame.fromMatrix(Vector3.new(0, elevY, backZ), colX, colY, colZ)
+        local before = {}
+        snapBefore(before)
+        pcall(function()
+            placeRF:InvokeServer("Piston", math.max(1, getBlockAmount("Piston")), myZone, pistonCF, true, true)
+        end)
+        local piston = waitNew("Piston", before, 1.0)
+        if not piston then return nil end
+        local pp = piston:FindFirstChild("PPart") or piston.PrimaryPart or piston:FindFirstChildWhichIsA("BasePart")
+        if not pp then return nil end
+        pcall(function()
+            if not standPlatform or not standPlatform.Parent then
+                standPlatform = Instance.new("Part")
+                standPlatform.Name = "BABFT_STUDIO_DupePlatform"
+                standPlatform.Size = Vector3.new(14, 1, 14)
+                standPlatform.Anchored = true
+                standPlatform.Transparency = 0.5
+                standPlatform.Color = Color3.fromRGB(255, 140, 40)
+                standPlatform.Material = Enum.Material.SmoothPlastic
+                standPlatform.CanCollide = true
+                standPlatform.Parent = workspace
+            end
+            standPlatform.CFrame = CFrame.new(pp.Position + Vector3.new(0, -1, 4))
+            hrp.Anchored = false
+            hrp.AssemblyLinearVelocity = Vector3.zero
+            hrp.AssemblyAngularVelocity = Vector3.zero
+            hrp.CFrame = CFrame.new(pp.Position + Vector3.new(0, 2.5, 4))
+        end)
+        startKeeper()
+        local prTool = getTool("PropertiesTool")
+        local propRF = prTool and (prTool:FindFirstChild("SetPropertieRF") or prTool:FindFirstChild("RF"))
+        if propRF then
+            pcall(function() propRF:InvokeServer("Piston length", {piston}, "10.5") end)
+            pcall(function() propRF:InvokeServer("Piston speed", {piston}, "600") end)
+        end
+        local topPart = piston:FindFirstChild("TopPart", true) or pp
+        if topPart ~= pp then
+            pcall(function()
+                topPart.Anchored = false
+                topPart.CanCollide = false
+            end)
+            if propRF then
+                pcall(function() propRF:InvokeServer("Anchored", {topPart}, "false") end)
+                pcall(function() propRF:InvokeServer("Collision", {topPart}, "false") end)
+            end
+        end
+        fireQueue(piston, false)
+        task.wait(0.04)
+        local topSizeX = 2
+        pcall(function() topSizeX = topPart.Size.X end)
+        local offset = (topSizeX / 2) + 1
+        repickTool()
+        local beforeWood = {}
+        snapBefore(beforeWood)
+        pcall(function()
+            placeRF:InvokeServer("WoodBlock", math.max(1, getBlockAmount("WoodBlock")), topPart, CFrame.new(-offset, 0, 0), false, true)
+        end)
+        local wood = waitNew("WoodBlock", beforeWood, 1.0)
+        if not wood then return nil end
+        local woodPart = wood:FindFirstChild("PPart") or wood.PrimaryPart or topPart
+        local addHeight = 6
+        local stackUp = Vector3.new(0, 1, 0)
+        local scaledCF = nil
+        local scaledSize = Vector3.new(2, 2 + addHeight, 2)
+        pcall(function()
+            local woodCF = woodPart.CFrame
+            local upInWood = woodCF:VectorToObjectSpace(Vector3.new(0, 1, 0))
+            local absX, absY, absZ = math.abs(upInWood.X), math.abs(upInWood.Y), math.abs(upInWood.Z)
+            if absY >= absX and absY >= absZ then
+                local signY = (upInWood.Y >= 0) and 1 or -1
+                scaledSize = Vector3.new(2, 2 + addHeight, 2)
+                scaledCF = woodCF * CFrame.new(0, signY * (addHeight / 2), 0)
+                stackUp = Vector3.new(0, signY, 0)
+            elseif absZ >= absX and absZ >= absY then
+                local signZ = (upInWood.Z >= 0) and 1 or -1
+                scaledSize = Vector3.new(2, 2, 2 + addHeight)
+                scaledCF = woodCF * CFrame.new(0, 0, signZ * (addHeight / 2))
+                stackUp = Vector3.new(0, 0, signZ)
+            else
+                local signX = (upInWood.X >= 0) and 1 or -1
+                scaledSize = Vector3.new(2 + addHeight, 2, 2)
+                scaledCF = woodCF * CFrame.new(signX * (addHeight / 2), 0, 0)
+                stackUp = Vector3.new(signX, 0, 0)
+            end
+        end)
+        if not scaledCF then
+            pcall(function()
+                scaledCF = woodPart.CFrame * CFrame.new(0, addHeight / 2, 0)
+            end)
+        end
+        local st = getTool("ScalingTool")
+        local scaleRF = st and st:FindFirstChild("RF")
+        if scaleRF and scaledCF then
+            pcall(function() scaleRF:InvokeServer(wood, scaledSize, scaledCF) end)
+        end
+        repickTool()
+        return piston, wood, woodPart, stackUp
+    end
+
+    local function finalizeMachine(piston, wood, blocks)
+        setStatus("Дюп " .. name .. ": собираю машинку...")
+        if #blocks > 0 then
+            forceAnchor(blocks)
+            task.wait(0.06)
+        end
+        fireQueue(piston, true)
+        task.wait(0.06)
+        repickTool()
+        task.wait(0.04)
+        local dTool = getTool("DeleteTool") or getTool("DeletingTool")
+        local delRF = dTool and dTool:FindFirstChild("RF")
+        if delRF then
+            for _, b in ipairs(blocks) do
+                if b and b.Parent then
+                    pcall(function() delRF:InvokeServer(b) end)
+                end
+            end
+            if wood and wood.Parent then pcall(function() delRF:InvokeServer(wood) end) end
+            if piston and piston.Parent then pcall(function() delRF:InvokeServer(piston) end) end
+        end
+        local t0 = os.clock()
+        while os.clock() - t0 < 1.0 do
+            if getBlockAmount("Piston") >= 1 and getBlockAmount("WoodBlock") >= 1 then break end
+            task.wait(0.03)
+        end
+    end
+
+    local totalDuped = 0
+    local elevY = 1000
+    local towerTop = 4.0
+    local machPlaced = 0
+    local machBlocks = {}
+    local piston, wood, woodPart, stackUp = spawnMachine(elevY)
+    if not piston then
+        restorePlayer()
+        return 0
+    end
+    local fails = 0
+    local tAll = os.clock()
+    setStatus("Поршневая машинка: дюпаю " .. name .. "...")
+    while totalDuped < need and not State.stopBuild do
+        if os.clock() - tAll > 90 then break end
+        if machPlaced >= MAX_PER_MACHINE or not piston.Parent then
+            finalizeMachine(piston, wood, machBlocks)
+            machBlocks = {}
+            towerTop = 4.0
+            machPlaced = 0
+            elevY = elevY + 12
+            piston, wood, woodPart, stackUp = spawnMachine(elevY)
+            if not piston then break end
+        end
+        local haveNow = getBlockAmount(name)
+        if haveNow < 1 then
+            setStatus("Дюп " .. name .. ": жду блоки...")
+            local t0 = os.clock()
+            while os.clock() - t0 < 1.5 do
+                haveNow = getBlockAmount(name)
+                if haveNow >= 1 then break end
+                task.wait(0.05)
+                State.lastAct = os.clock()
+            end
+            if getBlockAmount(name) < 1 then break end
+        end
+        local batch = math.min(getBlockAmount(name), need - totalDuped, MAX_PER_MACHINE - machPlaced)
+        if batch < 1 then break end
+        local before = {}
+        snapBefore(before)
+        local batchTop = towerTop
+        for k = 1, batch do
+            if State.stopBuild then break end
+            local center = batchTop + 1.0 - 0.05
+            batchTop = batchTop + 2.0 - 0.05
+            pcall(function()
+                placeRF:InvokeServer(name, math.max(1, getBlockAmount(name)), woodPart, CFrame.new(stackUp * center), false, true)
+            end)
+        end
+        local placedList = {}
+        local placedMap = {}
+        local t1 = os.clock()
+        while os.clock() - t1 < 1.5 do
+            for _, b in ipairs(f:GetChildren()) do
+                if b.Name == name and not before[b] and not placedMap[b] then
+                    placedMap[b] = true
+                    table.insert(placedList, b)
+                end
+            end
+            if #placedList >= batch then break end
+            task.wait(0.03)
+            State.lastAct = os.clock()
+        end
+        if #placedList > 0 then
+            fails = 0
+            for _, b in ipairs(placedList) do
+                totalDuped = totalDuped + 1
+                machPlaced = machPlaced + 1
+                table.insert(machBlocks, b)
+            end
+            towerTop = batchTop
+            setStatus("Поршневой дюп " .. name .. ": " .. totalDuped .. "/" .. need)
+            fireQueue(piston, true)
+            task.wait(0.1)
+            repickTool()
+            task.wait(0.08)
+            if machPlaced < MAX_PER_MACHINE and totalDuped < need then
+                fireQueue(piston, false)
+                task.wait(0.1)
+            end
+        else
+            fails = fails + 1
+            setStatus("Дюп " .. name .. ": фейл " .. fails .. ", пересобираю...")
+            task.wait(0.4)
+            if fails >= 2 then
+                finalizeMachine(piston, wood, machBlocks)
+                machBlocks = {}
+                towerTop = 4.0
+                machPlaced = 0
+                elevY = elevY + 12
+                piston, wood, woodPart, stackUp = spawnMachine(elevY)
+                if not piston or fails >= 4 then break end
+            end
+        end
+    end
+    finalizeMachine(piston, wood, machBlocks)
+    restorePlayer()
+    if totalDuped > 0 then
+        setStatus("Дюп " .. name .. ": +" .. totalDuped .. " шт", THEME.Ok)
+    end
+    return totalDuped
+end
+
+local function phaseDupe(missing)
+    if next(missing) == nil then return {} end
+    local still = {}
+    local total = 0
+    for _ in pairs(missing) do total = total + 1 end
+    local i = 0
+    for name, cnt in pairs(missing) do
+        i = i + 1
+        if State.stopBuild then
+            still[name] = cnt
+        else
+            local deficit = cnt - getBlockAmount(name)
+            if deficit <= 0 then
+                State.lastAct = os.clock()
+            else
+                setStatus("Дюпаю " .. name .. " +" .. deficit .. " (" .. i .. "/" .. total .. ")")
+                if isRegularName(name) then
+                    pcall(dupeBlockScale, name, deficit)
+                else
+                    pcall(dupeBlockPiston, name, deficit)
+                end
+                local have = getBlockAmount(name)
+                if have < cnt then still[name] = cnt - have end
+                task.wait(0.15)
+            end
+        end
+    end
+    return still
+end
+
+local function clearZone()
+    local f = ownBlocksFolder()
+    if not f then return 0 end
+    local list = {}
+    for _, m in ipairs(f:GetChildren()) do
+        if m:IsA("Model") then table.insert(list, m) end
+    end
+    local n = #list
+    if n == 0 then return 0 end
+    local dTool = getTool("DeleteTool") or getTool("DeletingTool")
+    local delRF = dTool and dTool:FindFirstChild("RF") or nil
+    if not delRF then return 0 end
+    local BATCH = State.clearBatch
+    for i = 1, n, BATCH do
+        if State.stopBuild then break end
+        local chNow = player.Character
+        if not (chNow and dTool and toolReady(chNow:FindFirstChild(dTool.Name))) then
+            dTool = getTool("DeleteTool") or getTool("DeletingTool")
+            delRF = dTool and dTool:FindFirstChild("RF") or nil
+            if not delRF then break end
+        end
+        for j = i, math.min(i + BATCH - 1, n) do
+            local m = list[j]
+            if m and m.Parent then
+                task.spawn(function()
+                    pcall(function() delRF:InvokeServer(m) end)
+                end)
+            end
+        end
+        setStatus("Чищу зону " .. math.min(i + BATCH - 1, n) .. "/" .. n)
+        RunService.Heartbeat:Wait()
+    end
+    if not State.stopBuild then
+        local t0 = os.clock()
+        while os.clock() - t0 < 2 do
+            local left = 0
+            for _, m in ipairs(f:GetChildren()) do
+                if m:IsA("Model") then left = left + 1 end
+            end
+            if left == 0 then break end
+            task.wait(0.1)
+        end
+    end
+    return n
+end
+
+local function listBuilders()
+    local list = {}
+    local counts = {}
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr ~= player then
+            local f = blocksFolderOf(plr.Name)
+            local n = f and #f:GetChildren() or 0
+            if n > 0 then
+                table.insert(list, plr.Name)
+                counts[plr.Name] = n
+            end
+        end
+    end
+    table.sort(list, function(a, b) return counts[a] > counts[b] end)
+    return list
+end
+
+local function copyBuild(plrName)
+    if State.building then
+        setStatus("Копирование уже идёт, жми СТОП", THEME.Danger)
+        return
+    end
+    local plr = Players:FindFirstChild(plrName)
+    if not plr then
+        setStatus(plrName .. " вышел с сервера", THEME.Danger)
+        return
+    end
+    local theirZone = zoneOf(plr)
+    local myZone = zoneOf(player)
+    if not myZone then
+        setStatus("Не нашёл СВОЮ зону (TeamColor: " .. teamNameOf(player) .. ")", THEME.Danger)
+        return
+    end
+    if not theirZone then
+        setStatus("Не нашёл зону " .. plrName .. " (TeamColor: " .. teamNameOf(plr) .. ")", THEME.Danger)
+        return
+    end
+    if not blocksFolderOf(plrName) then
+        setStatus("У " .. plrName .. " нет папки блоков", THEME.Danger)
+        return
+    end
+
+    State.building = true
+    State.stopBuild = false
+    State.seen = snapshotOwn()
+    task.spawn(function()
+        local okAll, errAll = pcall(function()
+        local ok, entries = pcall(readBuild, plrName)
+        if not ok then
+            setStatus("Ошибка чтения постройки " .. plrName, THEME.Danger)
+            return
+        end
+        if not entries or #entries == 0 then
+            setStatus("У " .. plrName .. " нет блоков для копии", THEME.Danger)
+            return
+        end
+
+        setStatus("Прочитал " .. #entries .. " блоков")
+        local okM, missing = pcall(planMissing, entries)
+        if not okM or not missing then missing = {} end
+        local missCount = 0
+        for _ in pairs(missing) do missCount = missCount + 1 end
+        if missCount > 0 then
+            local missParts = {}
+            for name, cnt in pairs(missing) do
+                table.insert(missParts, name .. " x" .. cnt)
+            end
+            table.sort(missParts)
+            setStatus("Не хватает: " .. table.concat(missParts, ", "))
+            task.wait(1.5)
+            local okD, still = pcall(phaseDupe, missing)
+            if not okD or not still then still = {} end
+            local stillN = 0
+            for _ in pairs(still) do stillN = stillN + 1 end
+            if stillN > 0 then
+                if State.replaceBlocks then
+                    setStatus(stillN .. " видов не задюпалось — заменю другими")
+                else
+                    setStatus(stillN .. " видов не хватило после дюпа", THEME.Danger)
+                end
+            else
+                setStatus("Все блоки на месте!", THEME.Ok)
+            end
+        end
+
+        local okP, placed, failed = pcall(phasePlace, entries, myZone, theirZone)
+        if not okP then
+            placed, failed = 0, {}
+        end
+        setStatus("Поставлено " .. placed .. "/" .. #entries)
+        if State.stopBuild then
+            setStatus("Остановлено. Поставлено " .. placed, THEME.Danger)
+            return
+        end
+
+        if not State.stopBuild and State.copyProps then
+            setStatus("Масштаб...")
+            pcall(phaseScale, entries)
+            setStatus("Краска...")
+            pcall(phasePaint, entries)
+            setStatus("Свойства...")
+            pcall(phaseProps, entries)
+            setStatus("Пружины/верёвки...")
+            pcall(phaseConstraintProps, entries)
+            setStatus("Коллизия...")
+            pcall(phaseCollision, entries)
+        end
+
+        if not State.stopBuild then
+            setStatus("Якоря верёвок...")
+            pcall(fixTwoPartAnchors, entries)
+        end
+
+        if not State.stopBuild and State.copyMech then
+            setStatus("Механизмы...")
+            local okB, b = pcall(phaseBinds, entries)
+            setStatus("Биндов: " .. (okB and b or 0))
+            pcall(phaseActivate, entries)
+        end
+
+        local leftN = 0
+        for _ in pairs(failed or {}) do leftN = leftN + 1 end
+        if leftN > 0 then
+            setStatus("Готово. Блоков не хватило: " .. leftN, THEME.Danger)
+        else
+            setStatus("Готово! Поставлено " .. placed .. " блоков", THEME.Ok)
+        end
+        end)
+        if not okAll then
+            setStatus("Сбой копирования: " .. tostring(errAll), THEME.Danger)
+        end
+        State.building = false
+    end)
+end
+
+local buildStrip = new("Frame", {
+    Size = UDim2.new(1, 0, 0, 30),
+    Position = UDim2.new(0, 0, 1, -30),
+    BackgroundTransparency = 1,
+}, pageAnalyze)
+
+local function stripBtn(txt, xF, xO, wF, wO, cb, isPrimary)
+    local b = new("TextButton", {
+        Size = UDim2.new(wF, wO, 0, 26),
+        Position = UDim2.new(xF, xO, 0, 0),
+        BackgroundColor3 = isPrimary and THEME.Accent or THEME.Panel,
+        Text = txt,
+        TextColor3 = isPrimary and THEME.Bg or THEME.Text,
+        TextSize = 11,
+        Font = Enum.Font.GothamBold,
+        BorderSizePixel = 0,
+        AutoButtonColor = true,
+        ClipsDescendants = true,
+    }, buildStrip)
+    corner(b, 8)
+    if isPrimary then gradient(b, THEME.Accent, THEME.Accent2, 0) end
+    trackConn(b.MouseButton1Click:Connect(cb))
+    return b
+end
+
+local function mkSectionHead(txt, yPos, parent)
+    new("TextLabel", {
+        Size = UDim2.new(1, 0, 0, 14),
+        Position = UDim2.new(0, 0, 0, yPos),
+        BackgroundTransparency = 1,
+        Text = txt,
+        TextColor3 = THEME.Dim,
+        TextSize = 10,
+        Font = Enum.Font.GothamBold,
+        TextXAlignment = Enum.TextXAlignment.Left,
+    }, parent)
+    new("Frame", {
+        Size = UDim2.new(1, 0, 0, 1),
+        Position = UDim2.new(0, 0, 0, yPos + 14),
+        BackgroundColor3 = THEME.Outline,
+        BackgroundTransparency = 0.4,
+        BorderSizePixel = 0,
+    }, parent)
+    return yPos + 20
+end
+
+local function mkToggle(txt, yPos, parent, getF, setF)
+    local row = new("Frame", {
+        Size = UDim2.new(1, 0, 0, 24),
+        Position = UDim2.new(0, 0, 0, yPos),
+        BackgroundTransparency = 1,
+    }, parent)
+    new("TextLabel", {
+        Size = UDim2.new(1, -50, 1, 0),
+        BackgroundTransparency = 1,
+        Text = txt,
+        TextColor3 = THEME.Text,
+        TextSize = 11,
+        Font = Enum.Font.Gotham,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+    }, row)
+    local pill = new("TextButton", {
+        Size = UDim2.new(0, 40, 0, 18),
+        Position = UDim2.new(1, -44, 0.5, -9),
+        BackgroundColor3 = getF() and THEME.Accent or THEME.Outline,
+        Text = "",
+        BorderSizePixel = 0,
+        AutoButtonColor = false,
+    }, row)
+    corner(pill, 9)
+    local knob = new("Frame", {
+        Size = UDim2.new(0, 14, 0, 14),
+        Position = getF() and UDim2.new(1, -17, 0.5, -7) or UDim2.new(0, 3, 0.5, -7),
+        BackgroundColor3 = THEME.Text,
+        BorderSizePixel = 0,
+    }, pill)
+    corner(knob, 7)
+    trackConn(pill.MouseButton1Click:Connect(function()
+        setF(not getF())
+        pill.BackgroundColor3 = getF() and THEME.Accent or THEME.Outline
+        knob.Position = getF() and UDim2.new(1, -17, 0.5, -7) or UDim2.new(0, 3, 0.5, -7)
+    end))
+    return row
+end
+
+local function mkSlider(txt, yPos, parent, minV, maxV, getF, setF)
+    local row = new("Frame", {
+        Size = UDim2.new(1, 0, 0, 30),
+        Position = UDim2.new(0, 0, 0, yPos),
+        BackgroundTransparency = 1,
+    }, parent)
+    local lbl = new("TextLabel", {
+        Size = UDim2.new(1, 0, 0, 13),
+        BackgroundTransparency = 1,
+        Text = txt .. ": " .. string.format("%.2f", getF()),
+        TextColor3 = THEME.Dim,
+        TextSize = 11,
+        Font = Enum.Font.Gotham,
+        TextXAlignment = Enum.TextXAlignment.Left,
+    }, row)
+    local bar = new("Frame", {
+        Size = UDim2.new(1, 0, 0, 8),
+        Position = UDim2.new(0, 0, 0, 18),
+        BackgroundColor3 = THEME.Outline,
+        BorderSizePixel = 0,
+    }, row)
+    corner(bar, 4)
+    local fillW = (getF() - minV) / (maxV - minV)
+    local fill = new("Frame", {
+        Size = UDim2.new(math.clamp(fillW, 0, 1), 0, 1, 0),
+        BackgroundColor3 = THEME.Accent,
+        BorderSizePixel = 0,
+    }, bar)
+    corner(fill, 4)
+    local dragging = false
+    local function upd(x)
+        local rel = math.clamp((x - bar.AbsolutePosition.X) / bar.AbsoluteSize.X, 0, 1)
+        local v = minV + (maxV - minV) * rel
+        setF(v)
+        fill.Size = UDim2.new(rel, 0, 1, 0)
+        lbl.Text = txt .. ": " .. string.format("%.2f", v)
+    end
+    trackConn(bar.InputBegan:Connect(function(i)
+        if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+            dragging = true
+            upd(i.Position.X)
+        end
+    end))
+    trackConn(UserInput.InputEnded:Connect(function(i)
+        if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+            dragging = false
+        end
+    end))
+    trackConn(UserInput.InputChanged:Connect(function(i)
+        if dragging and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
+            upd(i.Position.X)
+        end
+    end))
+    return row
+end
+
+stripBtn("КОПИРОВАТЬ", 0, 2, 0.34, -2, function()
+    if not selectedBuildPlayer or not Players:FindFirstChild(selectedBuildPlayer) then
+        setStatus("Сначала выбери игрока в списке сверху!", THEME.Danger)
+        return
+    end
+    copyBuild(selectedBuildPlayer)
+end, true)
+stripBtn("ЛУЧШИЙ", 0.34, 2, 0.22, -2, function()
+    local list = listBuilders()
+    if #list == 0 then
+        setStatus("Никто не строил", THEME.Danger)
+        return
+    end
+    selectedBuildPlayer = list[1]
+    pcall(analyzePlayer, list[1])
+    copyBuild(list[1])
+end, false)
+stripBtn("ОЧИСТИТЬ", 0.56, 2, 0.22, -2, function()
+    if State.building then return end
+    State.stopBuild = false
+    setStatus("Чищу зону...")
+    task.spawn(function()
+        local n = clearZone()
+        setStatus("Удалено блоков: " .. n, THEME.Ok)
+    end)
+end, false)
+stripBtn("СТОП", 0.78, 2, 0.22, -2, function()
+    State.stopBuild = true
+    setStatus("Останавливаю...", THEME.Danger)
+end, false)
+
+local setCol = new("ScrollingFrame", {
+    Size = UDim2.new(1, -16, 1, -12),
+    Position = UDim2.fromOffset(8, 6),
+    BackgroundTransparency = 1,
+    ScrollBarThickness = 4,
+    ScrollBarImageColor3 = THEME.Accent,
+    CanvasSize = UDim2.new(0, 0, 0, 300),
+    BorderSizePixel = 0,
+}, pageBuild)
+
+local ySecR = mkSectionHead("НАСТРОЙКИ КОПИРОВАНИЯ", 0, setCol)
+mkToggle("Свойства (отвертка)", ySecR + 2, setCol,
+    function() return State.copyProps end,
+    function(v) State.copyProps = v end)
+mkToggle("Механизмы (поршни/моторы)", ySecR + 28, setCol,
+    function() return State.copyMech end,
+    function(v) State.copyMech = v end)
+mkToggle("Заменять блоки, которых нет", ySecR + 54, setCol,
+    function() return State.replaceBlocks end,
+    function(v) State.replaceBlocks = v end)
+mkSlider("Задержка блока", ySecR + 80, setCol, 0.05, 1.0,
+    function() return State.blockDelay end,
+    function(v) State.blockDelay = v end)
+mkSlider("Пачка ставки (турбо)", ySecR + 112, setCol, 20, 150,
+    function() return State.turboBatch end,
+    function(v) State.turboBatch = math.floor(v + 0.5) end)
+mkSlider("Лимит паузы (GAP)", ySecR + 144, setCol, 40, 300,
+    function() return State.gap end,
+    function(v) State.gap = math.floor(v + 0.5) end)
+mkSlider("Макс блоков за копию", ySecR + 176, setCol, 100, 1500,
+    function() return State.maxBlocks end,
+    function(v) State.maxBlocks = math.floor(v + 0.5) end)
+mkSlider("Пачка очистки зоны", ySecR + 208, setCol, 10, 80,
+    function() return State.clearBatch end,
+    function(v) State.clearBatch = math.floor(v + 0.5) end)
+
+trackConn(Players.PlayerAdded:Connect(function()
+    task.wait(1)
+    pcall(refreshOptions)
+end))
+
+trackConn(Players.PlayerRemoving:Connect(function(plr)
+    task.wait(1)
+    pcall(refreshOptions)
+    if nameLabel.Text == plr.Name then
+        nameLabel.Text = "Выбери игрока"
+        baseSwatch.BackgroundColor3 = THEME.Accent
+        clearViewport()
+        clearTypeList()
+        if curAnalyzed == plr.Name then
+            curAnalyzed = nil
+            curFolder = nil
+            clearLive()
+        end
+    end
+end))
+
+trackConn(player:GetPropertyChangedSignal("Team"):Connect(function()
+    task.wait(0.5)
+    pcall(waitAlive)
+    State.seen = {}
+    liveConns = {}
+    pcall(backpackOf)
+    setStatus("Сменил команду — зона и инструменты обновлены", THEME.Ok)
+    pcall(refreshOptions)
+end))
+
+task.spawn(function()
+    while gui.Parent do
+        task.wait(5)
+        if State.building and State.lastAct and os.clock() - State.lastAct > 120 then
+            State.building = false
+            setStatus("Копирование зависло — сброшено, жми КОПИРОВАТЬ заново", THEME.Danger)
+        end
+    end
+end)
+
+getgenv().BABFT_STUDIO_UNLOAD = function()
+    State.stopBuild = true
+    clearLive()
+    for _, c in ipairs(conns) do
+        pcall(function() c:Disconnect() end)
+    end
+    conns = {}
+    pcall(function() gui:Destroy() end)
+    getgenv().BABFT_STUDIO_UNLOAD = nil
+    warn("[STUDIO] выгружен")
+end
+
+task.spawn(function()
+    task.wait(0.3)
+    pcall(refreshOptions)
+end)
+
+selectTab("analyze")
+win.Visible = true
+
+warn("[STUDIO] BABFT STUDIO загружен " .. os.date("%H:%M:%S"))
