@@ -1324,20 +1324,37 @@ local function phasePlace(entries, myZone, theirZone)
     local owned = getOwned()
     local fallbackName = State.replaceBlocks and bestOwnedBlock(owned) or nil
 
-    local before = {}
-    local f0 = ownBlocksFolder()
-    if f0 then
-        for _, m in ipairs(f0:GetChildren()) do
-            if m:IsA("Model") and m:FindFirstChild("PPart") then before[m] = true end
+    local function countNew(before)
+        local n = 0
+        local f = ownBlocksFolder()
+        if f then
+            for _, m in ipairs(f:GetChildren()) do
+                if m:IsA("Model") and m:FindFirstChild("PPart") and not before[m] then n = n + 1 end
+            end
         end
+        return n
     end
 
-    local bt = getTool("BuildingTool")
-    local placeRF = bt and bt:FindFirstChild("RF")
-    local fired = 0
-    if placeRF then
+    local function snapBefore()
+        local seen = {}
+        local f = ownBlocksFolder()
+        if f then
+            for _, m in ipairs(f:GetChildren()) do
+                if m:IsA("Model") and m:FindFirstChild("PPart") then seen[m] = true end
+            end
+        end
+        return seen
+    end
+
+    local function turboFire(list, before, label)
+        local bt = getTool("BuildingTool")
+        local placeRF = bt and bt:FindFirstChild("RF")
+        if not placeRF then return 0 end
+        local startN = countNew(before)
+        local fired = 0
         local BATCH = 80
-        for i, entry in ipairs(entries) do
+        local GAP = 60
+        for i, entry in ipairs(list) do
             if State.stopBuild then break end
             if fired >= MAX_BLOCKS then break end
             local chNow = player.Character
@@ -1363,61 +1380,70 @@ local function phasePlace(entries, myZone, theirZone)
             end)
             fired = fired + 1
             if fired % BATCH == 0 then
-                setStatus("Ставлю блоки " .. i .. "/" .. #entries)
+                setStatus(label .. " " .. i .. "/" .. #list)
                 RunService.Heartbeat:Wait()
             end
-        end
-    end
-
-    if not State.stopBuild and fired > 0 then
-        setStatus("Жду блоки от сервера...")
-        local t0 = os.clock()
-        local lastN = -1
-        while os.clock() - t0 < 2 and not State.stopBuild do
-            task.wait(0.1)
-            local f1 = ownBlocksFolder()
-            local n = 0
-            if f1 then
-                for _, m in ipairs(f1:GetChildren()) do
-                    if m:IsA("Model") and m:FindFirstChild("PPart") and not before[m] then n = n + 1 end
+            if fired + startN - countNew(before) > GAP then
+                local t0 = os.clock()
+                while os.clock() - t0 < 0.5 and not State.stopBuild do
+                    task.wait(0.05)
+                    if fired + startN - countNew(before) <= GAP / 2 then break end
                 end
             end
-            if n >= fired then break end
-            if n == lastN and os.clock() - t0 > 0.6 then break end
-            lastN = n
         end
-    end
-
-    local newBlocks = {}
-    local f1 = ownBlocksFolder()
-    if f1 then
-        for _, m in ipairs(f1:GetChildren()) do
-            if m:IsA("Model") and m:FindFirstChild("PPart") and not before[m] then
-                table.insert(newBlocks, m)
+        if not State.stopBuild and fired > 0 then
+            setStatus("Жду блоки от сервера...")
+            local t0 = os.clock()
+            local lastN = -1
+            while os.clock() - t0 < 2 and not State.stopBuild do
+                task.wait(0.1)
+                local n = countNew(before)
+                if n >= startN + fired then break end
+                if n == lastN and os.clock() - t0 > 0.6 then break end
+                lastN = n
             end
         end
+        return fired
     end
-    local usedMap = {}
-    for _, entry in ipairs(entries) do
-        if State.stopBuild then break end
-        local tpos = entry.targetCF and entry.targetCF.Position
-        if tpos then
-            local best, bestD = nil, 2
-            for _, m in ipairs(newBlocks) do
-                if not usedMap[m] then
-                    local d = (m.PPart.Position - tpos).Magnitude
-                    if d < bestD then
-                        bestD = d
-                        best = m
+
+    local function matchNew(before)
+        local newBlocks = {}
+        local f1 = ownBlocksFolder()
+        if f1 then
+            for _, m in ipairs(f1:GetChildren()) do
+                if m:IsA("Model") and m:FindFirstChild("PPart") and not before[m] then
+                    table.insert(newBlocks, m)
+                end
+            end
+        end
+        local usedMap = {}
+        for _, entry in ipairs(entries) do
+            if State.stopBuild then break end
+            if not entry.placed then
+                local tpos = entry.targetCF and entry.targetCF.Position
+                if tpos then
+                    local best, bestD = nil, 2
+                    for _, m in ipairs(newBlocks) do
+                        if not usedMap[m] then
+                            local d = (m.PPart.Position - tpos).Magnitude
+                            if d < bestD then
+                                bestD = d
+                                best = m
+                            end
+                        end
+                    end
+                    if best then
+                        usedMap[best] = true
+                        entry.placed = best
                     end
                 end
             end
-            if best then
-                usedMap[best] = true
-                entry.placed = best
-            end
         end
     end
+
+    local before = snapBefore()
+    turboFire(entries, before, "Ставлю блоки")
+    if not State.stopBuild then matchNew(before) end
 
     local placed = 0
     local failed = {}
@@ -1426,6 +1452,21 @@ local function phasePlace(entries, myZone, theirZone)
             placed = placed + 1
         else
             table.insert(failed, entry)
+        end
+    end
+
+    if not State.stopBuild and #failed > 0 then
+        setStatus("Достройка турбо: " .. #failed .. " блоков")
+        turboFire(failed, before, "Достройка")
+        if not State.stopBuild then matchNew(before) end
+        placed = 0
+        failed = {}
+        for _, entry in ipairs(entries) do
+            if entry.placed then
+                placed = placed + 1
+            else
+                table.insert(failed, entry)
+            end
         end
     end
 
@@ -2234,7 +2275,7 @@ local y = ySecL + 36
 mkButton("КОПИРОВАТЬ БИЛД", y, 28, colL, function()
     local sel = dd.get()
     if not sel then
-        setStatus("выбери игрока в списке!", THEME.Danger)
+        setStatus("Выбери игрока в списке!", THEME.Danger)
         return
     end
     copyBuild(sel)
