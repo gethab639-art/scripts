@@ -2185,6 +2185,7 @@ local function dupeBlockScale(name, need)
         placeRF:InvokeServer(name, have, myZone, CFrame.new(0, 2, 0), true, true)
     end)
     if not okPlace then return false end
+    setStatus("Дюп " .. name .. ": ставлю сид...")
     local dupBlock = nil
     local t0 = os.clock()
     while os.clock() - t0 < 4 do
@@ -2213,20 +2214,24 @@ local function dupeBlockScale(name, need)
     end)
     if not dupeCF then return false end
     local calls = math.max(1, math.ceil((need - have) / 4) + 1)
+    setStatus("Дюп " .. name .. ": масштаб " .. calls .. " вызовов")
     for i = 1, calls do
         task.spawn(function()
             pcall(function() scaleRF:InvokeServer(dupBlock, dupeSize, dupeCF) end)
         end)
         task.wait(0.03)
+        if i % 10 == 0 then State.lastAct = os.clock() end
     end
     local got = false
     local t1 = os.clock()
+    setStatus("Дюп " .. name .. ": жду реакцию сервера...")
     while os.clock() - t1 < 3 do
         if getBlockAmount(name) > have then
             got = true
             break
         end
         task.wait(0.1)
+        State.lastAct = os.clock()
     end
     pcall(function()
         local dt = getTool("DeleteTool") or getTool("DeletingTool")
@@ -2265,9 +2270,6 @@ local function dupeBlockPiston(name, need)
     local colY = Vector3.new(0, 0, backSignZ)
     local colZ = Vector3.new(0, -1, 0)
     local MAX_PER_MACHINE = 95
-    local cam = workspace.CurrentCamera
-    local oldCamCF = nil
-    pcall(function() oldCamCF = cam.CFrame end)
     local standPlatform = nil
     local keeperConn = nil
 
@@ -2305,17 +2307,14 @@ local function dupeBlockPiston(name, need)
             hrp.AssemblyAngularVelocity = Vector3.zero
             hrp.CFrame = oldHRP + Vector3.new(0, 4, 0)
         end)
-        pcall(function()
-            cam.CameraType = Enum.CameraType.Custom
-            local hum = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
-            if hum then cam.CameraSubject = hum end
-            if oldCamCF then cam.CFrame = oldCamCF end
-        end)
     end
 
     local function fireQueue(piston, extend)
         pcall(function()
-            local q = game:GetService("ReplicatedStorage"):WaitForChild("InputLocalScript"):WaitForChild("QueueBlocksRequest", 2)
+            local rs = game:GetService("ReplicatedStorage")
+            local ils = rs:FindFirstChild("InputLocalScript") or rs:WaitForChild("InputLocalScript", 2)
+            if not ils then return end
+            local q = ils:WaitForChild("QueueBlocksRequest", 2)
             if not q then return end
             local char = player.Character or ch
             if extend then
@@ -2371,6 +2370,7 @@ local function dupeBlockPiston(name, need)
     end
 
     local function spawnMachine(elevY)
+        setStatus("Дюп " .. name .. ": поршень и шток...")
         local pistonCF = CFrame.fromMatrix(Vector3.new(0, elevY, backZ), colX, colY, colZ)
         local before = {}
         snapBefore(before)
@@ -2400,11 +2400,6 @@ local function dupeBlockPiston(name, need)
             hrp.CFrame = CFrame.new(pp.Position + Vector3.new(0, 2.5, 4))
         end)
         startKeeper()
-        pcall(function()
-            cam.CameraType = Enum.CameraType.Custom
-            cam.CameraSubject = pp
-            cam.CFrame = CFrame.new(pp.Position + Vector3.new(18, 10, 18), pp.Position)
-        end)
         local prTool = getTool("PropertiesTool")
         local propRF = prTool and (prTool:FindFirstChild("SetPropertieRF") or prTool:FindFirstChild("RF"))
         if propRF then
@@ -2476,6 +2471,7 @@ local function dupeBlockPiston(name, need)
     end
 
     local function finalizeMachine(piston, wood, blocks)
+        setStatus("Дюп " .. name .. ": собираю машинку...")
         if #blocks > 0 then
             forceAnchor(blocks)
             task.wait(0.06)
@@ -2513,8 +2509,10 @@ local function dupeBlockPiston(name, need)
         return 0
     end
     local fails = 0
+    local tAll = os.clock()
     setStatus("Поршневая машинка: дюпаю " .. name .. "...")
     while totalDuped < need and not State.stopBuild do
+        if os.clock() - tAll > 90 then break end
         if machPlaced >= MAX_PER_MACHINE or not piston.Parent then
             finalizeMachine(piston, wood, machBlocks)
             machBlocks = {}
@@ -2526,11 +2524,13 @@ local function dupeBlockPiston(name, need)
         end
         local haveNow = getBlockAmount(name)
         if haveNow < 1 then
+            setStatus("Дюп " .. name .. ": жду блоки...")
             local t0 = os.clock()
-            while os.clock() - t0 < 2.5 do
+            while os.clock() - t0 < 1.5 do
                 haveNow = getBlockAmount(name)
                 if haveNow >= 1 then break end
                 task.wait(0.05)
+                State.lastAct = os.clock()
             end
             if getBlockAmount(name) < 1 then break end
         end
@@ -2559,6 +2559,7 @@ local function dupeBlockPiston(name, need)
             end
             if #placedList >= batch then break end
             task.wait(0.03)
+            State.lastAct = os.clock()
         end
         if #placedList > 0 then
             fails = 0
@@ -2579,6 +2580,7 @@ local function dupeBlockPiston(name, need)
             end
         else
             fails = fails + 1
+            setStatus("Дюп " .. name .. ": фейл " .. fails .. ", пересобираю...")
             task.wait(0.4)
             if fails >= 2 then
                 finalizeMachine(piston, wood, machBlocks)
@@ -2610,15 +2612,20 @@ local function phaseDupe(missing)
         if State.stopBuild then
             still[name] = cnt
         else
-            setStatus("Дюпаю " .. name .. " +" .. cnt .. " (" .. i .. "/" .. total .. ")")
-            if isRegularName(name) then
-                pcall(dupeBlockScale, name, cnt)
+            local deficit = cnt - getBlockAmount(name)
+            if deficit <= 0 then
+                State.lastAct = os.clock()
             else
-                pcall(dupeBlockPiston, name, cnt)
+                setStatus("Дюпаю " .. name .. " +" .. deficit .. " (" .. i .. "/" .. total .. ")")
+                if isRegularName(name) then
+                    pcall(dupeBlockScale, name, deficit)
+                else
+                    pcall(dupeBlockPiston, name, deficit)
+                end
+                local have = getBlockAmount(name)
+                if have < cnt then still[name] = cnt - have end
+                task.wait(0.15)
             end
-            local have = getBlockAmount(name)
-            if have < cnt then still[name] = cnt - have end
-            task.wait(0.15)
         end
     end
     return still
@@ -2899,7 +2906,6 @@ local function mkSlider(txt, yPos, parent, minV, maxV, getF, setF)
     }, parent)
     local lbl = new("TextLabel", {
         Size = UDim2.new(1, 0, 0, 13),
-        Position = UDim2.new(0, 0, 0, 0),
         BackgroundTransparency = 1,
         Text = txt .. ": " .. string.format("%.2f", getF()),
         TextColor3 = THEME.Dim,
