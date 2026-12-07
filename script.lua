@@ -32,6 +32,7 @@ local State = {
     maxBlocks  = 500,
     clearBatch = 40,
     lastAct    = os.clock(),
+    forceEquip = false,
 }
 
 local CONTROLLER_NAMES = {
@@ -222,6 +223,9 @@ local function getTool(name)
             b = bp:WaitForChild(name, 1.5)
         end
         if b then
+            if not State.forceEquip and b:FindFirstChild("RF") then
+                return b
+            end
             ch = player.Character
             if ch and ch:FindFirstChild("Humanoid") then
                 pcall(function() ch.Humanoid:UnequipTools() end)
@@ -243,7 +247,12 @@ local function getTool(name)
         end
         task.wait(0.2)
     end
-    setStatus("Не взялся инструмент " .. name .. ", пробую ещё раз через кнопку", THEME.Danger)
+    local bp = backpackOf()
+    if not (bp and bp:FindFirstChild(name)) then
+        setStatus("Инструмента " .. name .. " нет в рюкзаке — возьми его из шопа", THEME.Danger)
+    else
+        setStatus("Не взялся инструмент " .. name .. ", пробую ещё раз через кнопку", THEME.Danger)
+    end
     return player.Character and player.Character:FindFirstChild(name)
 end
 
@@ -1508,8 +1517,7 @@ local function phasePlace(entries, myZone, theirZone)
         for i, entry in ipairs(list) do
             if State.stopBuild then break end
             if fired >= (budget or State.maxBlocks) then break end
-            local chNow = player.Character
-            if not (chNow and chNow:FindFirstChild("BuildingTool")) then
+            if not (bt and bt.Parent and bt:FindFirstChild("RF")) then
                 bt = getTool("BuildingTool")
                 placeRF = bt and bt:FindFirstChild("RF")
                 if not placeRF then break end
@@ -1718,8 +1726,7 @@ local function phaseScale(entries)
     local BATCH = 10
     for i = 1, n, BATCH do
         if State.stopBuild then break end
-        local chNow = player.Character
-        if not (chNow and chNow:FindFirstChild("ScalingTool")) then
+        if not (st and st.Parent and st:FindFirstChild("RF")) then
             st = getTool("ScalingTool")
             scaleRF = st and st:FindFirstChild("RF")
             if not scaleRF then break end
@@ -2668,8 +2675,7 @@ local function clearZone()
     local BATCH = State.clearBatch
     for i = 1, n, BATCH do
         if State.stopBuild then break end
-        local chNow = player.Character
-        if not (chNow and dTool and chNow:FindFirstChild(dTool.Name)) then
+        if not (dTool and dTool.Parent and dTool:FindFirstChild("RF")) then
             dTool = getTool("DeleteTool") or getTool("DeletingTool")
             delRF = dTool and dTool:FindFirstChild("RF") or nil
             if not delRF then break end
@@ -2696,7 +2702,13 @@ local function clearZone()
             task.wait(0.1)
         end
     end
-    return n
+    local leftN = 0
+    for _, m in ipairs(f:GetChildren()) do
+        if m:IsA("Model") then leftN = leftN + 1 end
+    end
+    local deleted = n - leftN
+    if deleted < 0 then deleted = 0 end
+    return deleted
 end
 
 local function listBuilders()
@@ -2743,6 +2755,7 @@ local function copyBuild(plrName)
 
     State.building = true
     State.stopBuild = false
+    State.forceEquip = false
     State.seen = snapshotOwn()
     task.spawn(function()
         local okAll, errAll = pcall(function()
@@ -2787,6 +2800,14 @@ local function copyBuild(plrName)
         local okP, placed, failed = pcall(phasePlace, entries, myZone, theirZone)
         if not okP then
             placed, failed = 0, {}
+        end
+        if placed == 0 and not State.stopBuild and not State.forceEquip then
+            setStatus("Поставлено 0 — перезапускаю с экипировкой...")
+            State.forceEquip = true
+            local okP2, placed2, failed2 = pcall(phasePlace, entries, myZone, theirZone)
+            if okP2 then
+                placed, failed = placed2, failed2
+            end
         end
         setStatus("Поставлено " .. placed .. "/" .. #entries)
         if State.stopBuild then
@@ -2999,7 +3020,12 @@ stripBtn("ОЧИСТИТЬ", 0.56, 2, 0.22, -2, function()
     setStatus("Чищу зону...")
     task.spawn(function()
         local n = clearZone()
-        setStatus("Удалено блоков: " .. n, THEME.Ok)
+        if n == 0 then
+            setStatus("Удалено 0 — перезапускаю с экипировкой...")
+            State.forceEquip = true
+            n = clearZone()
+        end
+        setStatus("Удалено блоков: " .. n, n > 0 and THEME.Ok or THEME.Danger)
     end)
 end, false)
 stripBtn("СТОП", 0.78, 2, 0.22, -2, function()
@@ -3068,6 +3094,7 @@ trackConn(player:GetPropertyChangedSignal("Team"):Connect(function()
     task.wait(0.5)
     pcall(waitAlive)
     State.seen = {}
+    State.forceEquip = false
     liveConns = {}
     pcall(backpackOf)
     setStatus("Сменил команду — зона и инструменты обновлены", THEME.Ok)
