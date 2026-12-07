@@ -1323,28 +1323,93 @@ local function phasePlace(entries, myZone, theirZone)
     local function relOf(cf) return base * src:ToObjectSpace(cf) end
     local owned = getOwned()
     local fallbackName = State.replaceBlocks and bestOwnedBlock(owned) or nil
-    local failed = {}
-    local placed = 0
 
-    for i, entry in ipairs(entries) do
-        if State.stopBuild then break end
-        if placed >= MAX_BLOCKS then break end
-        setStatus("Ставлю блоки " .. i .. "/" .. #entries)
-        local b = placeOne(entry, myZone, relOf, owned, nil)
-        if b then
-            entry.placed = b
-            placed = placed + 1
-        else
-            if fallbackName and fallbackName ~= entry.name and getBlockAmount(fallbackName, owned) > 0 then
-                b = placeOne(entry, myZone, relOf, owned, fallbackName)
-                if b then
-                    entry.placed = b
-                    placed = placed + 1
-                end
+    local before = {}
+    local f0 = ownBlocksFolder()
+    if f0 then
+        for _, m in ipairs(f0:GetChildren()) do
+            if m:IsA("Model") and m:FindFirstChild("PPart") then before[m] = true end
+        end
+    end
+
+    local bt = getTool("BuildingTool")
+    local placeRF = bt and bt:FindFirstChild("RF")
+    local fired = 0
+    if placeRF then
+        local BATCH = 25
+        for i, entry in ipairs(entries) do
+            if State.stopBuild then break end
+            if fired >= MAX_BLOCKS then break end
+            local bName = entry.name
+            local amt = math.max(1, getBlockAmount(bName, owned))
+            local target = relOf(entry.cf)
+            entry.targetCF = target
+            local rel = myZone.CFrame:ToObjectSpace(target)
+            local secTarget = entry.secCF and relOf(entry.secCF) or nil
+            task.spawn(function()
+                pcall(function()
+                    if secTarget then
+                        placeRF:InvokeServer(bName, amt, myZone, nil, true, target, secTarget)
+                    else
+                        placeRF:InvokeServer(bName, amt, myZone, rel, true, true)
+                    end
+                end)
+            end)
+            fired = fired + 1
+            if fired % BATCH == 0 then
+                setStatus("Ставлю блоки " .. i .. "/" .. #entries)
+                task.wait(math.min(State.blockDelay, 0.5))
+            end
+            if fired % 400 == 0 then
+                task.wait(0.05)
             end
         end
-        if not entry.placed then table.insert(failed, entry) end
-        task.wait(State.blockDelay)
+    end
+
+    if not State.stopBuild and fired > 0 then
+        setStatus("Жду блоки от сервера...")
+        task.wait(1)
+    end
+
+    local newBlocks = {}
+    local f1 = ownBlocksFolder()
+    if f1 then
+        for _, m in ipairs(f1:GetChildren()) do
+            if m:IsA("Model") and m:FindFirstChild("PPart") and not before[m] then
+                table.insert(newBlocks, m)
+            end
+        end
+    end
+    local usedMap = {}
+    for _, entry in ipairs(entries) do
+        if State.stopBuild then break end
+        local tpos = entry.targetCF and entry.targetCF.Position
+        if tpos then
+            local best, bestD = nil, 2
+            for _, m in ipairs(newBlocks) do
+                if not usedMap[m] then
+                    local d = (m.PPart.Position - tpos).Magnitude
+                    if d < bestD then
+                        bestD = d
+                        best = m
+                    end
+                end
+            end
+            if best then
+                usedMap[best] = true
+                entry.placed = best
+            end
+        end
+    end
+
+    local placed = 0
+    local failed = {}
+    for _, entry in ipairs(entries) do
+        if entry.placed then
+            placed = placed + 1
+        else
+            table.insert(failed, entry)
+        end
     end
 
     if not State.stopBuild and #failed > 0 then
@@ -1357,8 +1422,15 @@ local function phasePlace(entries, myZone, theirZone)
                 entry.placed = b
                 placed = placed + 1
             else
-                table.insert(still, entry)
+                if fallbackName and fallbackName ~= entry.name and getBlockAmount(fallbackName, getOwned()) > 0 then
+                    b = placeOne(entry, myZone, relOf, getOwned(), fallbackName)
+                    if b then
+                        entry.placed = b
+                        placed = placed + 1
+                    end
+                end
             end
+            if not entry.placed then table.insert(still, entry) end
             task.wait(State.blockDelay)
         end
         failed = still
