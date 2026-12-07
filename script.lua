@@ -1889,25 +1889,29 @@ local function setOtherPartsTransp(b, t)
     end)
 end
 
+local function setLocalTransp(b, t)
+    pcall(function()
+        local pp = b:FindFirstChild("PPart")
+        if pp then pp.Transparency = t end
+    end)
+    setOtherPartsTransp(b, t)
+end
+
 local function applyTransparency(propRF, b, target)
     local cur = readTransp(b)
     if cur and math.abs(cur - target) <= 0.02 then
         setOtherPartsTransp(b, target)
         return
     end
-    pcall(function() propRF:InvokeServer("Transparency", { b }, transpStr(target)) end)
-    task.wait(0.12)
-    cur = readTransp(b)
-    if cur and math.abs(cur - target) <= 0.02 then
-        setOtherPartsTransp(b, target)
-        return
-    end
-    pcall(function() propRF:InvokeServer("Transparency", { b }, pctStr(target)) end)
-    task.wait(0.12)
-    cur = readTransp(b)
-    if cur and math.abs(cur - target) <= 0.02 then
-        setOtherPartsTransp(b, target)
-        return
+    local tries = { transpStr(target), target, pctStr(target) }
+    for _, v in ipairs(tries) do
+        pcall(function() propRF:InvokeServer("Transparency", { b }, v) end)
+        task.wait(0.12)
+        cur = readTransp(b)
+        if cur and math.abs(cur - target) <= 0.02 then
+            setOtherPartsTransp(b, target)
+            return
+        end
     end
     if cur and cur >= 0.99 and target < 0.99 then
         pcall(function() propRF:InvokeServer("Transparency", { b }, transpStr(0)) end)
@@ -1915,7 +1919,7 @@ local function applyTransparency(propRF, b, target)
         setOtherPartsTransp(b, 0)
         return
     end
-    setOtherPartsTransp(b, target)
+    setLocalTransp(b, target)
 end
 
 local function readNumValue(b, propName)
@@ -1996,21 +2000,45 @@ local function phaseProps(entries)
     for _, key in ipairs(tOrder) do
         if State.stopBuild then break end
         local g = tGroups[key]
+        local numV = tonumber(key) or 0
+        setStatus("Прозрачность " .. pctStr(numV) .. "%...")
         for i = 1, #g, 100 do
-            local chunk = {}
+            local chunkE = {}
             for j = i, math.min(i + 99, #g) do
-                chunk[#chunk + 1] = g[j].placed
+                chunkE[#chunkE + 1] = g[j]
             end
-            pcall(function() propRF:InvokeServer("Transparency", chunk, key) end)
-            n = n + #chunk
-        end
-        setStatus("Прозрачность " .. pctStr(tonumber(key) or 0) .. "%...")
-        task.wait(0.15)
-        for _, entry in ipairs(g) do
-            if State.stopBuild then break end
-            local cur = readTransp(entry.placed)
-            if not cur or math.abs(cur - entry.transparency) > 0.02 then
-                applyTransparency(propRF, entry.placed, entry.transparency)
+            pcall(function()
+                local chunk = {}
+                for _, e in ipairs(chunkE) do chunk[#chunk + 1] = e.placed end
+                propRF:InvokeServer("Transparency", chunk, key)
+            end)
+            task.wait(0.15)
+            local badE = {}
+            for _, e in ipairs(chunkE) do
+                local cur = readTransp(e.placed)
+                if not cur or math.abs(cur - e.transparency) > 0.02 then
+                    badE[#badE + 1] = e
+                end
+            end
+            if #badE > 0 then
+                pcall(function()
+                    local chunk = {}
+                    for _, e in ipairs(badE) do chunk[#chunk + 1] = e.placed end
+                    propRF:InvokeServer("Transparency", chunk, numV)
+                end)
+                task.wait(0.15)
+                badE = {}
+                for _, e in ipairs(chunkE) do
+                    local cur = readTransp(e.placed)
+                    if not cur or math.abs(cur - e.transparency) > 0.02 then
+                        badE[#badE + 1] = e
+                    end
+                end
+            end
+            n = n + #chunkE
+            for _, e in ipairs(badE) do
+                if State.stopBuild then break end
+                applyTransparency(propRF, e.placed, e.transparency)
             end
         end
     end
