@@ -1980,23 +1980,44 @@ end
 local function clearZone()
     local f = ownBlocksFolder()
     if not f then return 0 end
+    local list = {}
+    for _, m in ipairs(f:GetChildren()) do
+        if m:IsA("Model") then table.insert(list, m) end
+    end
+    local n = #list
+    if n == 0 then return 0 end
     local dTool = getTool("DeleteTool") or getTool("DeletingTool")
     local delRF = dTool and dTool:FindFirstChild("RF") or nil
-    local n = 0
-    for _, m in ipairs(f:GetChildren()) do
+    if not delRF then return 0 end
+    local BATCH = 40
+    for i = 1, n, BATCH do
         if State.stopBuild then break end
-        if m:IsA("Model") then
-            local chNow = player.Character
-            if not (chNow and dTool and chNow:FindFirstChild(dTool.Name)) then
-                dTool = getTool("DeleteTool") or getTool("DeletingTool")
-                delRF = dTool and dTool:FindFirstChild("RF") or nil
-                if not delRF then break end
+        local chNow = player.Character
+        if not (chNow and dTool and chNow:FindFirstChild(dTool.Name)) then
+            dTool = getTool("DeleteTool") or getTool("DeletingTool")
+            delRF = dTool and dTool:FindFirstChild("RF") or nil
+            if not delRF then break end
+        end
+        for j = i, math.min(i + BATCH - 1, n) do
+            local m = list[j]
+            if m and m.Parent then
+                task.spawn(function()
+                    pcall(function() delRF:InvokeServer(m) end)
+                end)
             end
-            if delRF then
-                pcall(function() delRF:InvokeServer(m) end)
+        end
+        setStatus("Чищу зону " .. math.min(i + BATCH - 1, n) .. "/" .. n)
+        RunService.Heartbeat:Wait()
+    end
+    if not State.stopBuild then
+        local t0 = os.clock()
+        while os.clock() - t0 < 2 do
+            local left = 0
+            for _, m in ipairs(f:GetChildren()) do
+                if m:IsA("Model") then left = left + 1 end
             end
-            n = n + 1
-            task.wait(0.05)
+            if left == 0 then break end
+            task.wait(0.1)
         end
     end
     return n
