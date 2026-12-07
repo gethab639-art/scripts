@@ -1395,7 +1395,7 @@ local function phasePlace(entries, myZone, theirZone)
         local startN = countNew(before)
         local fired = 0
         local BATCH = 80
-        local GAP = 60
+        local GAP = 120
         for i, entry in ipairs(list) do
             if State.stopBuild then break end
             if fired >= (budget or MAX_BLOCKS) then break end
@@ -1425,11 +1425,14 @@ local function phasePlace(entries, myZone, theirZone)
                 setStatus(label .. " " .. i .. "/" .. #list)
                 RunService.Heartbeat:Wait()
             end
-            if fired + startN - countNew(before) > GAP then
-                local t0 = os.clock()
-                while os.clock() - t0 < 0.5 and not State.stopBuild do
-                    task.wait(0.05)
-                    if fired + startN - countNew(before) <= GAP / 2 then break end
+            if fired % 10 == 0 then
+                local pending = fired + startN - countNew(before)
+                if pending > GAP then
+                    local t0 = os.clock()
+                    while os.clock() - t0 < 0.3 and not State.stopBuild do
+                        task.wait(0.05)
+                        if fired + startN - countNew(before) <= GAP / 2 then break end
+                    end
                 end
             end
         end
