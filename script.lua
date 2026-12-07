@@ -372,6 +372,22 @@ local btnClose = new("TextButton", {
 }, topBar)
 corner(btnClose, 7)
 
+local statusLabel = new("TextLabel", {
+    Size = UDim2.new(1, -390, 1, -8),
+    Position = UDim2.new(0, 262, 0, 4),
+    BackgroundTransparency = 1,
+    Text = "Готов",
+    TextColor3 = THEME.Dim,
+    TextSize = 9,
+    Font = Enum.Font.Gotham,
+    BorderSizePixel = 0,
+    TextWrapped = true,
+    TextTruncate = Enum.TextTruncate.AtEnd,
+    TextXAlignment = Enum.TextXAlignment.Left,
+    TextYAlignment = Enum.TextYAlignment.Center,
+}, topBar)
+State.statusLabel = statusLabel
+
 local function setStatus(txt, color)
     if State.statusLabel then
         State.statusLabel.Text = txt
@@ -665,7 +681,7 @@ local plrDrop = mkMiniDropdown(anaHead, {}, "-", function(disp)
 end, DROP_W)
 
 local viewport = new("ViewportFrame", {
-    Size = UDim2.new(0.62, -14, 1, -106),
+    Size = UDim2.new(0.62, -14, 1, -70),
     Position = UDim2.fromOffset(0, 38),
     BackgroundColor3 = Color3.fromRGB(10, 10, 16),
     BorderSizePixel = 0,
@@ -792,7 +808,7 @@ local function setInfo(key, text)
 end
 
 local typePanel = new("ScrollingFrame", {
-    Size = UDim2.new(0.38, -8, 1, -(158 + 74)),
+    Size = UDim2.new(0.38, -8, 1, -(158 + 38)),
     Position = UDim2.new(0.62, 8, 0, 150),
     BackgroundColor3 = THEME.Panel,
     BorderSizePixel = 0,
@@ -858,7 +874,7 @@ local function fillTypeList(counts, colors)
             TextTruncate = Enum.TextTruncate.AtEnd,
         }, rowF)
         new("TextLabel", {
-            Size = UDim2.new(0, 38, 0, 18),
+            Size = UDim2.fromOffset(38, 18),
             Position = UDim2.new(1, -40, 0, 0),
             BackgroundTransparency = 1,
             Text = pct .. "%",
@@ -2108,8 +2124,8 @@ local function copyBuild(plrName)
 end
 
 local buildStrip = new("Frame", {
-    Size = UDim2.new(1, 0, 0, 66),
-    Position = UDim2.new(0, 0, 1, -66),
+    Size = UDim2.new(1, 0, 0, 30),
+    Position = UDim2.new(0, 0, 1, -30),
     BackgroundTransparency = 1,
 }, pageAnalyze)
 
@@ -2279,20 +2295,6 @@ stripBtn("СТОП", 0.78, 2, 0.22, -2, function()
     State.stopBuild = true
     setStatus("Останавливаю...", THEME.Danger)
 end, false)
-
-local statusLabel = new("TextLabel", {
-    Size = UDim2.new(1, 0, 0, 34),
-    Position = UDim2.new(0, 0, 0, 30),
-    BackgroundColor3 = THEME.Panel,
-    Text = "Готов",
-    TextColor3 = THEME.Text,
-    TextSize = 10,
-    Font = Enum.Font.Gotham,
-    BorderSizePixel = 0,
-    TextWrapped = true,
-}, buildStrip)
-corner(statusLabel, 8)
-State.statusLabel = statusLabel
 
 local setCol = new("Frame", {
     Size = UDim2.new(1, -16, 1, -12),
