@@ -1340,6 +1340,12 @@ local function phasePlace(entries, myZone, theirZone)
         for i, entry in ipairs(entries) do
             if State.stopBuild then break end
             if fired >= MAX_BLOCKS then break end
+            local chNow = player.Character
+            if not (chNow and chNow:FindFirstChild("BuildingTool")) then
+                bt = getTool("BuildingTool")
+                placeRF = bt and bt:FindFirstChild("RF")
+                if not placeRF then break end
+            end
             local bName = entry.name
             local amt = math.max(1, getBlockAmount(bName, owned))
             local target = relOf(entry.cf)
