@@ -711,6 +711,80 @@ local function clearViewport()
     end
 end
 
+local function drawLink(a, b)
+    local pa = a:FindFirstChild("PPart") and a.PPart.Position
+    local pb = b:FindFirstChild("PPart") and b.PPart.Position
+    if not pa or not pb then return end
+    local d = pb - pa
+    local len = d.Magnitude
+    if len < 0.2 then return end
+    pcall(function()
+        new("Part", {
+            Name = "LinkLine",
+            Size = Vector3.new(0.12, 0.12, len),
+            CFrame = CFrame.lookAt((pa + pb) / 2, pb),
+            Anchored = true,
+            CanCollide = false,
+            CanTouch = false,
+            CanQuery = false,
+            Material = Enum.Material.Neon,
+            Color = THEME.Accent,
+            Transparency = 0.2,
+        }, worldModel)
+    end)
+end
+
+local function scanLinks(folder)
+    local links = {}
+    local blockSet = {}
+    for _, m in ipairs(folder:GetChildren()) do
+        if m:IsA("Model") and m:FindFirstChild("PPart") then blockSet[m] = true end
+    end
+    local function idOfUp(inst)
+        local cur = inst
+        while cur and cur ~= workspace do
+            if blockSet[cur] then return cur end
+            cur = cur.Parent
+        end
+        return nil
+    end
+    for _, ctrl in ipairs(folder:GetChildren()) do
+        if ctrl:IsA("Model") and ctrl:FindFirstChild("PPart")
+            and (CONTROLLER_NAMES[ctrl.Name]
+                or ctrl:FindFirstChildOfClass("VehicleSeat")
+                or ctrl:FindFirstChildOfClass("Seat")) then
+            local connected = {}
+            for _, d in ipairs(ctrl:GetDescendants()) do
+                if d:IsA("Beam") then
+                    for _, att in ipairs({ d.Attachment0, d.Attachment1 }) do
+                        if att then
+                            local tb = idOfUp(att)
+                            if tb and tb ~= ctrl then connected[tb] = true end
+                        end
+                    end
+                end
+            end
+            for _, blk in ipairs(folder:GetChildren()) do
+                if blk ~= ctrl and not connected[blk] then
+                    for _, d in ipairs(blk:GetDescendants()) do
+                        if d:IsA("ObjectValue") and d.Value then
+                            local v = d.Value
+                            if v == ctrl or (typeof(v) == "Instance" and v:IsDescendantOf(ctrl)) then
+                                connected[blk] = true
+                                break
+                            end
+                        end
+                    end
+                end
+            end
+            for blk in pairs(connected) do
+                table.insert(links, { ctrl = ctrl, tgt = blk })
+            end
+        end
+    end
+    return links
+end
+
 local function renderBuild(folder, zoneObj, filterName)
     clearViewport()
     local zoneCF, zoneSize = zoneBoundsOf(zoneObj)
@@ -753,6 +827,7 @@ local function renderBuild(folder, zoneObj, filterName)
     local sizeVec = maxV - minV
     local radius = math.max(sizeVec.Magnitude / 2, 2)
     camDist = radius / math.tan(math.rad(35)) * 1.1 + 2
+    local cloneMap = {}
     for _, m in ipairs(models) do
         local clone = nil
         pcall(function() clone = m:Clone() end)
@@ -765,6 +840,12 @@ local function renderBuild(folder, zoneObj, filterName)
             end
             pcall(function() clone.Parent = worldModel end)
         end
+        cloneMap[m] = clone
+    end
+    for _, l in ipairs(scanLinks(folder)) do
+        local ca = cloneMap[l.ctrl]
+        local cb = cloneMap[l.tgt]
+        if ca and cb then drawLink(ca, cb) end
     end
     return sizeVec
 end
@@ -1701,6 +1782,54 @@ local function readNumValue(b, propName)
     return v
 end
 
+local function readConstraintValues(b)
+    local vals = {}
+    pcall(function()
+        local pp = b:FindFirstChild("PPart")
+        if not pp then return end
+        local spc = pp:FindFirstChildOfClass("SpringConstraint")
+        if spc then
+            vals.Stiffness = spc.Stiffness
+            vals.Damping = spc.Damping
+            vals.TargetLength = spc.FreeLength
+            local pcc = pp:FindFirstChildOfClass("PrismaticConstraint")
+            if pcc then
+                vals.MaxLength = pcc.UpperLimit
+                vals.MinLength = pcc.LowerLimit
+            end
+        end
+        local rc = pp:FindFirstChildOfClass("RodConstraint") or pp:FindFirstChildOfClass("RopeConstraint")
+        if rc then
+            vals.Length = rc.Length
+            if rc:IsA("RodConstraint") then vals.AngleLimit = rc.LimitAngle0 end
+        end
+    end)
+    return vals
+end
+
+local function forceConstraintValues(b, vals)
+    pcall(function()
+        local pp = b:FindFirstChild("PPart")
+        if not pp then return end
+        local spc = pp:FindFirstChildOfClass("SpringConstraint")
+        if spc then
+            if vals.Stiffness then spc.Stiffness = vals.Stiffness end
+            if vals.Damping then spc.Damping = vals.Damping end
+            if vals.TargetLength then spc.FreeLength = vals.TargetLength end
+            local pcc = pp:FindFirstChildOfClass("PrismaticConstraint")
+            if pcc then
+                if vals.MaxLength then pcc.UpperLimit = vals.MaxLength end
+                if vals.MinLength then pcc.LowerLimit = vals.MinLength end
+            end
+        end
+        local rc = pp:FindFirstChildOfClass("RodConstraint") or pp:FindFirstChildOfClass("RopeConstraint")
+        if rc then
+            if vals.Length then rc.Length = vals.Length end
+            if rc:IsA("RodConstraint") and vals.AngleLimit then rc.LimitAngle0 = vals.AngleLimit end
+        end
+    end)
+end
+
 local function phaseProps(entries)
     local prTool = getTool("PropertiesTool")
     local propRF = prTool and (prTool:FindFirstChild("SetPropertieRF") or prTool:FindFirstChild("RF"))
@@ -1742,6 +1871,7 @@ local function phaseProps(entries)
         if State.stopBuild then break end
         local b = entry.placed
         if b and b:FindFirstChild("PPart") then
+            if not TWO_PART[entry.name] then
             for propName, val in pairs(entry.nums) do
 
                 local rname = NUM_PROP_REMOTE[propName] or propName
@@ -1769,6 +1899,7 @@ local function phaseProps(entries)
                     end)
                 end
             end
+            end
             for propName, val in pairs(entry.bools) do
                 local rname2 = BOOL_PROP_REMOTE[propName] or propName
                 local cur = nil
@@ -1792,6 +1923,48 @@ local function phaseProps(entries)
                         pcall(function()
                             propRF:InvokeServer(rname2, { b }, tostring(val))
                         end)
+                    end
+                end
+            end
+        end
+    end
+    return n
+end
+
+local function phaseConstraintProps(entries)
+    local prTool = getTool("PropertiesTool")
+    local propRF = prTool and (prTool:FindFirstChild("SetPropertieRF") or prTool:FindFirstChild("RF"))
+    if not propRF then return 0 end
+    local n = 0
+    for _, entry in ipairs(entries) do
+        if State.stopBuild then break end
+        local b = entry.placed
+        if b and b.Parent and TWO_PART[entry.name] and next(entry.nums) then
+            for propName, val in pairs(entry.nums) do
+                if State.stopBuild then break end
+                local want = tonumber(val)
+                if want then
+                    local rname = NUM_PROP_REMOTE[propName] or propName
+                    local done = false
+                    for attempt = 1, 3 do
+                        pcall(function()
+                            if attempt == 2 then
+                                propRF:InvokeServer(rname, { b }, want)
+                            else
+                                propRF:InvokeServer(rname, { b }, tostring(want))
+                            end
+                        end)
+                        task.wait(0.12)
+                        local cur = readConstraintValues(b)[propName]
+                        if cur ~= nil and math.abs(cur - want) <= 0.02 * math.max(1, math.abs(want)) then
+                            done = true
+                            break
+                        end
+                    end
+                    if done then
+                        n = n + 1
+                    else
+                        forceConstraintValues(b, { [propName] = want })
                     end
                 end
             end
@@ -2584,6 +2757,8 @@ local function copyBuild(plrName)
             pcall(phasePaint, entries)
             setStatus("Свойства...")
             pcall(phaseProps, entries)
+            setStatus("Пружины/верёвки...")
+            pcall(phaseConstraintProps, entries)
             setStatus("Коллизия...")
             pcall(phaseCollision, entries)
         end
