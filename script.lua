@@ -32,12 +32,15 @@ local State = {
     maxBlocks  = 1500,
     clearBatch = 40,
     lastAct    = os.clock(),
+    paintBatch = 50,
+    paintWait  = 0.1,
+    paintParallel = true,
 }
 
 local MODE_PRESETS = {
-    fast   = { batch = 60, gap = 100, delay = 0.02, hb = 2, settle = 0 },
-    normal = { batch = 40, gap = 70,  delay = 0.05, hb = 3, settle = 0.05 },
-    slow   = { batch = 20, gap = 40,  delay = 0.1,  hb = 4, settle = 0.1 },
+    fast   = { batch = 60, gap = 100, delay = 0.02, hb = 2, settle = 0, paintBatch = 50, paintWait = 0.1, paintParallel = true },
+    normal = { batch = 40, gap = 70,  delay = 0.05, hb = 3, settle = 0.05, paintBatch = 25, paintWait = 0.2, paintParallel = true },
+    slow   = { batch = 20, gap = 40,  delay = 0.1,  hb = 4, settle = 0.1, paintBatch = 10, paintWait = 0.35, paintParallel = false },
 }
 
 local CONTROLLER_NAMES = {
@@ -1072,7 +1075,7 @@ local function fillTypeList(counts, colors)
             TextTruncate = Enum.TextTruncate.AtEnd,
         }, rowF)
         new("TextLabel", {
-            Size = UDim2.fromOffset(38, 18),
+            Size = UDim2.new(0, 38, 18, 18),
             Position = UDim2.new(1, -40, 0, 0),
             BackgroundTransparency = 1,
             Text = pct .. "%",
@@ -1888,21 +1891,61 @@ local function phasePaint(entries)
     if not paintRF then return 0 end
     local processed = 0
     local retry = {}
-    for i = 1, n, 25 do
-        if State.stopBuild then break end
+    local function checkTool()
         local chNow = player.Character
         if not (chNow and toolReady(chNow:FindFirstChild("PaintingTool"))) then
             pTool = getTool("PaintingTool")
             paintRF = pTool and pTool:FindFirstChild("RF")
-            if not paintRF then break end
         end
-        for j = i, math.min(i + 24, n) do
+        return paintRF ~= nil
+    end
+    local function fireWave(list)
+        if State.paintParallel then
+            for _, pr in ipairs(list) do
+                if State.stopBuild then break end
+                local bb, cc = pr[1], pr[2]
+                task.spawn(function()
+                    pcall(function() paintRF:InvokeServer({ { bb, cc } }) end)
+                end)
+            end
+            task.wait(0.4)
+            for _, pr in ipairs(list) do
+                if State.stopBuild then break end
+                if not colorClose(readColor(pr[1]), pr[2]) then
+                    paintOne(paintRF, pr[1], pr[2])
+                end
+            end
+        else
+            for _, pr in ipairs(list) do
+                if State.stopBuild then break end
+                paintOne(paintRF, pr[1], pr[2])
+            end
+        end
+        local left = {}
+        for _, pr in ipairs(list) do
+            if not colorClose(readColor(pr[1]), pr[2]) then
+                left[#left + 1] = pr
+            end
+        end
+        return left
+    end
+    for i = 1, n, State.paintBatch do
+        if State.stopBuild then break end
+        if not checkTool() then break end
+        local top = math.min(i + State.paintBatch - 1, n)
+        for j = i, top do
             local pr = pairsList[j]
-            pcall(function() paintRF:InvokeServer({ { pr[1], pr[2] } }) end)
+            if State.paintParallel then
+                task.spawn(function()
+                    pcall(function() paintRF:InvokeServer({ { pr[1], pr[2] } }) end)
+                end)
+            else
+                pcall(function() paintRF:InvokeServer({ { pr[1], pr[2] } }) end)
+            end
             processed = processed + 1
         end
-        task.wait(0.25)
-        for j = i, math.min(i + 24, n) do
+        task.wait(State.paintWait)
+        for j = i, top do
             local pr = pairsList[j]
             if not colorClose(readColor(pr[1]), pr[2]) then
                 retry[#retry + 1] = pr
@@ -1910,19 +1953,10 @@ local function phasePaint(entries)
         end
         setStatus("Краска " .. processed .. "/" .. n)
     end
-    for k, pr in ipairs(retry) do
-        if State.stopBuild then break end
-        if k % 20 == 0 then
-            local chNow = player.Character
-            if not (chNow and toolReady(chNow:FindFirstChild("PaintingTool"))) then
-                pTool = getTool("PaintingTool")
-                paintRF = pTool and pTool:FindFirstChild("RF")
-                if not paintRF then break end
-            end
-        end
-        paintOne(paintRF, pr[1], pr[2])
+    if #retry > 0 and not State.stopBuild then
+        if not checkTool() then retry = {} end
         setStatus("Краска " .. processed .. "/" .. n .. " (докрашиваю)")
-        task.wait(0.03)
+        retry = fireWave(retry)
     end
     local failed = {}
     for _, pr in ipairs(pairsList) do
@@ -1931,12 +1965,9 @@ local function phasePaint(entries)
         end
     end
     if #failed > 0 and not State.stopBuild then
-        task.wait(1)
-        for _, pr in ipairs(failed) do
-            if State.stopBuild then break end
-            paintOne(paintRF, pr[1], pr[2])
-            task.wait(0.05)
-        end
+        if not checkTool() then failed = {} end
+        task.wait(0.5)
+        failed = fireWave(failed)
     end
     local final = 0
     for _, pr in ipairs(pairsList) do
@@ -3358,6 +3389,9 @@ local function applyMode(mode)
     State.turboBatch = p.batch
     State.gap = p.gap
     State.blockDelay = p.delay
+    State.paintBatch = p.paintBatch
+    State.paintWait = p.paintWait
+    State.paintParallel = p.paintParallel
     local modeBtns = { fast = presetFast, normal = presetNormal, slow = presetSlow }
     for name, btn in pairs(modeBtns) do
         local on = (name == mode)
