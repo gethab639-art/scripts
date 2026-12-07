@@ -11,7 +11,12 @@ local UserInput    = game:GetService("UserInputService")
 local GuiService   = game:GetService("GuiService")
 
 local player   = Players.LocalPlayer
-local Backpack = player:WaitForChild("Backpack")
+
+local function backpackOf()
+    local b = player:FindFirstChildOfClass("Backpack")
+    if b then return b end
+    return player:WaitForChild("Backpack", 10)
+end
 
 local State = {
     building   = false,
@@ -186,7 +191,8 @@ local function getTool(name)
     local ch = player.Character
     if ch and ch:FindFirstChild(name) then return ch:FindFirstChild(name) end
     for _ = 1, 3 do
-        local b = Backpack:FindFirstChild(name)
+        local bp = backpackOf()
+        local b = bp and bp:FindFirstChild(name)
         if not b then break end
         ch = player.Character
         if ch and ch:FindFirstChild("Humanoid") then
@@ -2328,11 +2334,14 @@ local function dupeBlockPiston(name, need)
     local function repickTool()
         local bTool = nil
         pcall(function()
-            bTool = player.Character:FindFirstChild("BuildingTool") or Backpack:FindFirstChild("BuildingTool")
+            local bp = backpackOf()
+            bTool = player.Character:FindFirstChild("BuildingTool") or (bp and bp:FindFirstChild("BuildingTool"))
         end)
         if bTool then
             pcall(function()
-                bTool.Parent = Backpack
+                local bp2 = backpackOf()
+                if not bp2 then return end
+                bTool.Parent = bp2
                 task.wait()
                 bTool.Parent = player.Character
                 task.wait()
@@ -3040,6 +3049,16 @@ trackConn(Players.PlayerRemoving:Connect(function(plr)
             clearLive()
         end
     end
+end))
+
+trackConn(player:GetPropertyChangedSignal("Team"):Connect(function()
+    task.wait(0.5)
+    pcall(waitAlive)
+    State.seen = {}
+    liveConns = {}
+    pcall(backpackOf)
+    setStatus("Сменил команду — зона и инструменты обновлены", THEME.Ok)
+    pcall(refreshOptions)
 end))
 
 local sweepMoved = setmetatable({}, { __mode = "k" })
