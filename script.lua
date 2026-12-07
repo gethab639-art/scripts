@@ -3043,6 +3043,7 @@ trackConn(Players.PlayerRemoving:Connect(function(plr)
 end))
 
 local sweepMoved = setmetatable({}, { __mode = "k" })
+local sweepHid = setmetatable({}, { __mode = "k" })
 local function sweepInvisibleInputs()
     local scrW, scrH = 1280, 720
     pcall(function()
@@ -3082,6 +3083,26 @@ local function sweepInvisibleInputs()
         setStatus("Убрал невидимое поле ввода: " .. moved, THEME.Ok)
     end
 end
+
+trackConn(UserInput.TextBoxFocused:Connect(function(tb)
+    pcall(function()
+        if not tb or tb:IsDescendantOf(gui) then return end
+        if tb:IsA("TextBox") and tb.Visible
+            and tb.BackgroundTransparency >= 0.99
+            and tb.Text == ""
+            and tb.PlaceholderText == "" then
+            sweepHid[tb] = true
+            tb.Visible = false
+            setStatus("Погасил невидимое поле ввода", THEME.Ok)
+            task.delay(0.2, function()
+                if sweepHid[tb] then
+                    sweepHid[tb] = nil
+                    pcall(function() tb.Visible = true end)
+                end
+            end)
+        end
+    end)
+end))
 
 pcall(sweepInvisibleInputs)
 
