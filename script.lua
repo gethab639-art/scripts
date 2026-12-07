@@ -27,11 +27,17 @@ local State = {
     copyMech   = true,
     replaceBlocks = true,
     conns      = {},
-    turboBatch = 80,
-    gap        = 120,
+    turboBatch = 60,
+    gap        = 100,
     maxBlocks  = 1500,
     clearBatch = 40,
     lastAct    = os.clock(),
+}
+
+local MODE_PRESETS = {
+    fast   = { batch = 60, gap = 100, delay = 0.02, hb = 2, settle = 0 },
+    normal = { batch = 40, gap = 70,  delay = 0.05, hb = 3, settle = 0.05 },
+    slow   = { batch = 20, gap = 40,  delay = 0.1,  hb = 4, settle = 0.1 },
 }
 
 local CONTROLLER_NAMES = {
@@ -1544,8 +1550,9 @@ local function phasePlace(entries, myZone, theirZone)
                 bt = getTool("BuildingTool")
                 placeRF = bt and bt:FindFirstChild("RF")
                 if not placeRF then break end
-                if State.buildMode == "slow" then
-                    task.wait(0.1)
+                local mp = MODE_PRESETS[State.buildMode] or MODE_PRESETS.fast
+                if mp.settle > 0 then
+                    task.wait(mp.settle)
                 end
             end
             local bName = entry.name
@@ -1569,7 +1576,7 @@ local function phasePlace(entries, myZone, theirZone)
             end
             if fired % BATCH == 0 then
                 setStatus(label .. " " .. i .. "/" .. #list)
-                local hb = (State.buildMode == "slow") and 4 or 2
+                local hb = (MODE_PRESETS[State.buildMode] or MODE_PRESETS.fast).hb
                 for _ = 1, hb do
                     RunService.Heartbeat:Wait()
                 end
@@ -3222,12 +3229,12 @@ local function refreshModeSliders()
 end
 
 local presetFast = new("TextButton", {
-    Size = UDim2.new(0.5, -6, 0, 28),
+    Size = UDim2.new(0.333, -4, 0, 28),
     Position = UDim2.new(0, 0, 0, ySecR + 2),
     BackgroundColor3 = THEME.Accent,
     Text = "БЫСТРЫЙ БИЛД",
     TextColor3 = THEME.Bg,
-    TextSize = 12,
+    TextSize = 11,
     Font = Enum.Font.GothamBold,
     BorderSizePixel = 0,
     AutoButtonColor = true,
@@ -3237,13 +3244,28 @@ corner(presetFast, 8)
 gradient(presetFast, THEME.Accent, THEME.Accent2, 0)
 stroke(presetFast, THEME.Accent, 0.2, 1)
 
+local presetNormal = new("TextButton", {
+    Size = UDim2.new(0.333, -4, 0, 28),
+    Position = UDim2.new(0.333, 2, 0, ySecR + 2),
+    BackgroundColor3 = THEME.Panel,
+    Text = "СРЕДНИЙ БИЛД",
+    TextColor3 = THEME.Text,
+    TextSize = 11,
+    Font = Enum.Font.GothamBold,
+    BorderSizePixel = 0,
+    AutoButtonColor = true,
+    ClipsDescendants = true,
+}, setCol)
+corner(presetNormal, 8)
+stroke(presetNormal, THEME.Outline, 0.2, 1)
+
 local presetSlow = new("TextButton", {
-    Size = UDim2.new(0.5, -6, 0, 28),
-    Position = UDim2.new(0.5, 6, 0, ySecR + 2),
+    Size = UDim2.new(0.333, -4, 0, 28),
+    Position = UDim2.new(0.666, 4, 0, ySecR + 2),
     BackgroundColor3 = THEME.Panel,
     Text = "МЕДЛЕННЫЙ БИЛД",
     TextColor3 = THEME.Text,
-    TextSize = 12,
+    TextSize = 11,
     Font = Enum.Font.GothamBold,
     BorderSizePixel = 0,
     AutoButtonColor = true,
@@ -3254,34 +3276,27 @@ stroke(presetSlow, THEME.Outline, 0.2, 1)
 
 local function applyMode(mode)
     State.buildMode = mode
-    if mode == "slow" then
-        State.turboBatch = 20
-        State.gap = 40
-        State.blockDelay = 0.1
-    else
-        State.turboBatch = 60
-        State.gap = 100
-        State.blockDelay = 0.02
-    end
-    local fastOn = (mode == "fast")
-    presetFast.BackgroundColor3 = fastOn and THEME.Accent or THEME.Panel
-    presetSlow.BackgroundColor3 = fastOn and THEME.Panel or THEME.Accent
-    for _, d in ipairs(presetFast:GetChildren()) do
-        if d:IsA("UIGradient") then d:Destroy() end
-    end
-    for _, d in ipairs(presetSlow:GetChildren()) do
-        if d:IsA("UIGradient") then d:Destroy() end
-    end
-    if fastOn then
-        gradient(presetFast, THEME.Accent, THEME.Accent2, 0)
-    else
-        gradient(presetSlow, THEME.Accent, THEME.Accent2, 0)
+    local p = MODE_PRESETS[mode] or MODE_PRESETS.fast
+    State.turboBatch = p.batch
+    State.gap = p.gap
+    State.blockDelay = p.delay
+    local modeBtns = { fast = presetFast, normal = presetNormal, slow = presetSlow }
+    for name, btn in pairs(modeBtns) do
+        local on = (name == mode)
+        btn.BackgroundColor3 = on and THEME.Accent or THEME.Panel
+        for _, d in ipairs(btn:GetChildren()) do
+            if d:IsA("UIGradient") then d:Destroy() end
+        end
+        if on then gradient(btn, THEME.Accent, THEME.Accent2, 0) end
     end
     refreshModeSliders()
 end
 
 trackConn(presetFast.MouseButton1Click:Connect(function()
     if State.buildMode ~= "fast" then applyMode("fast") end
+end))
+trackConn(presetNormal.MouseButton1Click:Connect(function()
+    if State.buildMode ~= "normal" then applyMode("normal") end
 end))
 trackConn(presetSlow.MouseButton1Click:Connect(function()
     if State.buildMode ~= "slow" then applyMode("slow") end
@@ -3519,7 +3534,7 @@ local function saveOwnBuild(rawName)
         return
     end
     if not savesFsOK() then
-        setStatus("Экзекьютор не умеет сохранять файлы (нет writefile)", THEME.Danger)
+        setStatus("Экзекутор не умеет сохранять файлы (нет writefile)", THEME.Danger)
         return
     end
     if State.building then
@@ -3566,7 +3581,7 @@ local function buildFromSave(rawName)
         return
     end
     if not savesFsOK() then
-        setStatus("Экзекьютор не умеет читать файлы (нет readfile)", THEME.Danger)
+        setStatus("Экзекутор не умеет читать файлы (нет readfile)", THEME.Danger)
         return
     end
     local path = savePathOf(name)
@@ -3615,7 +3630,7 @@ local function deleteSave(rawName)
         return
     end
     if not savesFsOK() then
-        setStatus("Экзекьютор не умеет удалять файлы", THEME.Danger)
+        setStatus("Экзекутор не умеет удалять файлы", THEME.Danger)
         return
     end
     if typeof(delfile) == "function" then
@@ -3765,7 +3780,7 @@ new("TextLabel", {
     Size = UDim2.new(1, 0, 0, 60),
     Position = UDim2.new(0, 0, 0, savesY2 + 68),
     BackgroundTransparency = 1,
-    Text = "СОХРАНИТЬ пишет постройку из твоей зоны под именем из поля. Выбери сейв в списке — имя подставится в поле: СОХРАНИТЬ перезапишет его, УДАЛИТЬ сотрёт. ПОСТРОИТЬ ставит выбранный сейв в зону с нуля. Сейвы живут между перезапусками (папка BABFT_STUDIO_SAVES в экзекьюторе).",
+    Text = "СОХРАНИТЬ пишет постройку из твоей зоны под именем из поля. Выбери сейв в списке — имя подставится в поле: СОХРАНИТЬ перезапишет его, УДАЛИТЬ сотрёт. ПОСТРОИТЬ ставит выбранный сейв в зону с нуля. Сейвы живут между перезапусками (папка BABFT_STUDIO_SAVES в экзекуторе).",
     TextColor3 = THEME.Dim,
     TextSize = 10,
     Font = Enum.Font.Gotham,
@@ -3787,7 +3802,7 @@ if not savesFsOK() then
         Size = UDim2.new(1, 0, 0, 30),
         Position = UDim2.new(0, 0, 1, -34),
         BackgroundTransparency = 1,
-        Text = "Экзекьютор не поддерживает writefile — сейвы работать не будут",
+        Text = "Экзекутор не поддерживает writefile — сейвы работать не будут",
         TextColor3 = THEME.Danger,
         TextSize = 10,
         Font = Enum.Font.Gotham,
@@ -3820,7 +3835,7 @@ end))
 trackConn(player:GetPropertyChangedSignal("Team"):Connect(function()
     task.wait(0.5)
     pcall(waitAlive)
-    liveConns = {}
+    clearLive()
     pcall(backpackOf)
     setStatus("Сменил команду — зона и инструменты обновлены", THEME.Ok)
     pcall(refreshOptions)
