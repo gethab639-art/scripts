@@ -215,6 +215,20 @@ local function getBlockAmount(name, owned)
     return 0
 end
 
+local function getRealBlockCount(name)
+    local data = player:FindFirstChild("Data")
+    if data then
+        local item = data:FindFirstChild(name)
+        if item and item.Value ~= nil then
+            local used = item:FindFirstChild("Used")
+            local usedVal = (used and tonumber(used.Value)) or 0
+            local total = tonumber(item.Value) or 0
+            return math.max(0, math.floor(total - usedVal))
+        end
+    end
+    return 0
+end
+
 local function bestOwnedBlock(owned)
     local best, bestN = nil, 0
     for name, amt in pairs(owned) do
@@ -982,7 +996,7 @@ local function computeMissing(ana)
     local list = {}
     local counts = ana and ana.counts or {}
     for name, need in pairs(counts) do
-        local have = getBlockAmount(name, nil)
+        local have = getRealBlockCount(name)
         if have < need then
             list[#list + 1] = { name = name, need = need, have = have, missing = need - have }
         end
@@ -1031,7 +1045,6 @@ local function analyzeBuild(plrName)
 end
 
 local function copyBuildMain(plrName, okMsg)
-    if State.busy then return end
     local plr = Players:FindFirstChild(plrName)
     if not plr then
         setStatus("Игрок вышел — сделай АНАЛИЗ заново")
@@ -1064,7 +1077,7 @@ local function copyBuildMain(plrName, okMsg)
     end
     State.missing = computeMissing({ counts = counts })
     if #State.missing > 0 then
-        setStatus("Не хватает " .. #State.missing .. " видов — докупи зелёными кнопками, ставлю что есть")
+        setStatus("Не хватает " .. #State.missing .. " видов — докупи зелёными кнопками, ставлю что есть (блоки в твоей зоне тоже считаются занятыми)")
     end
     local placed, failed = phasePlace(entries, myZone, theirZone)
     setStatus("Поставлено " .. placed .. "/" .. #entries)
@@ -1616,15 +1629,7 @@ local function getGold()
     return 0
 end
 local function countOf(name)
-    local dv = LocalPlayer:FindFirstChild("Data")
-    if dv then
-        local c = dv:FindFirstChild(name)
-        if c then
-            local n = tonumber(c.Value)
-            if n then return math.floor(n) end
-        end
-    end
-    return 0
+    return getRealBlockCount(name)
 end
 local function updateGold()
     goldLbl.Text = "💰 " .. tostring(getGold())
