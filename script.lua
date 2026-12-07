@@ -167,16 +167,24 @@ end
 local function getTool(name)
     local ch = player.Character
     if ch and ch:FindFirstChild(name) then return ch:FindFirstChild(name) end
-    local b = Backpack:FindFirstChild(name)
-    if b and ch and ch:FindFirstChild("Humanoid") then
-        ch.Humanoid:EquipTool(b)
-        local t0 = os.clock()
-        while os.clock() - t0 < 2 do
-            ch = player.Character
-            if ch and ch:FindFirstChild(name) then return ch:FindFirstChild(name) end
-            task.wait(0.1)
+    for _ = 1, 3 do
+        local b = Backpack:FindFirstChild(name)
+        if not b then break end
+        ch = player.Character
+        if ch and ch:FindFirstChild("Humanoid") then
+            pcall(function() ch.Humanoid:UnequipTools() end)
+            ch.Humanoid:EquipTool(b)
+            local t0 = os.clock()
+            while os.clock() - t0 < 1.5 do
+                ch = player.Character
+                if ch and ch:FindFirstChild(name) then return ch:FindFirstChild(name) end
+                task.wait(0.05)
+            end
+        else
+            task.wait(0.2)
         end
     end
+    ch = player.Character
     return ch and ch:FindFirstChild(name)
 end
 
@@ -1346,7 +1354,7 @@ local function phasePlace(entries, myZone, theirZone)
         return seen
     end
 
-    local function turboFire(list, before, label)
+    local function turboFire(list, before, label, budget)
         local bt = getTool("BuildingTool")
         local placeRF = bt and bt:FindFirstChild("RF")
         if not placeRF then return 0 end
@@ -1356,7 +1364,7 @@ local function phasePlace(entries, myZone, theirZone)
         local GAP = 60
         for i, entry in ipairs(list) do
             if State.stopBuild then break end
-            if fired >= MAX_BLOCKS then break end
+            if fired >= (budget or MAX_BLOCKS) then break end
             local chNow = player.Character
             if not (chNow and chNow:FindFirstChild("BuildingTool")) then
                 bt = getTool("BuildingTool")
@@ -1441,9 +1449,27 @@ local function phasePlace(entries, myZone, theirZone)
         end
     end
 
+    local groups, order = {}, {}
+    for _, entry in ipairs(entries) do
+        if not groups[entry.name] then
+            groups[entry.name] = {}
+            order[#order + 1] = entry.name
+        end
+        table.insert(groups[entry.name], entry)
+    end
+
     local before = snapBefore()
-    turboFire(entries, before, "Ставлю блоки")
-    if not State.stopBuild then matchNew(before) end
+    local firedAll = 0
+    for gi, bName in ipairs(order) do
+        if State.stopBuild then break end
+        local g = groups[bName]
+        local budget = MAX_BLOCKS - firedAll
+        if budget <= 0 then break end
+        local firedN = turboFire(g, before, "Ставлю " .. bName .. " " .. gi .. "/" .. #order, budget)
+        firedAll = firedAll + firedN
+        if not State.stopBuild then matchNew(before) end
+        if firedN == 0 then break end
+    end
 
     local placed = 0
     local failed = {}
@@ -1920,13 +1946,18 @@ end
 local function clearZone()
     local f = ownBlocksFolder()
     if not f then return 0 end
-    local delRF = nil
     local dTool = getTool("DeleteTool") or getTool("DeletingTool")
-    if dTool then delRF = dTool:FindFirstChild("RF") end
+    local delRF = dTool and dTool:FindFirstChild("RF") or nil
     local n = 0
     for _, m in ipairs(f:GetChildren()) do
         if State.stopBuild then break end
         if m:IsA("Model") then
+            local chNow = player.Character
+            if not (chNow and dTool and chNow:FindFirstChild(dTool.Name)) then
+                dTool = getTool("DeleteTool") or getTool("DeletingTool")
+                delRF = dTool and dTool:FindFirstChild("RF") or nil
+                if not delRF then break end
+            end
             if delRF then
                 pcall(function() delRF:InvokeServer(m) end)
             end
