@@ -25,7 +25,6 @@ local State = {
     copyProps  = true,
     copyMech   = true,
     replaceBlocks = true,
-    fastTools  = false,
     seen       = {},
     conns      = {},
     turboBatch = 80,
@@ -213,7 +212,7 @@ local function setStatus(txt, color)
 end
 
 local function toolReady(t)
-    return t ~= nil and (State.fastTools or t:FindFirstChild("RF") ~= nil or t:FindFirstChild("SetPropertieRF") ~= nil)
+    return t ~= nil and (t:FindFirstChild("RF") ~= nil or t:FindFirstChild("SetPropertieRF") ~= nil)
 end
 
 local function getTool(name)
@@ -225,7 +224,7 @@ local function getTool(name)
         else
             local bp = backpackOf()
             local held = ch:FindFirstChild(name)
-            if held and State.fastTools then return held end
+            if toolReady(held) then return held end
             if held and bp then
                 pcall(function() held.Parent = bp end)
                 task.wait(0.05)
@@ -3040,22 +3039,19 @@ mkToggle("Механизмы (поршни/моторы)", ySecR + 28, setCol,
 mkToggle("Заменять блоки, которых нет", ySecR + 54, setCol,
     function() return State.replaceBlocks end,
     function(v) State.replaceBlocks = v end)
-mkToggle("Старый способ инструментов", ySecR + 80, setCol,
-    function() return State.fastTools end,
-    function(v) State.fastTools = v end)
-mkSlider("Задержка блока", ySecR + 106, setCol, 0.05, 1.0,
+mkSlider("Задержка блока", ySecR + 80, setCol, 0.05, 1.0,
     function() return State.blockDelay end,
     function(v) State.blockDelay = v end)
-mkSlider("Пачка ставки (турбо)", ySecR + 138, setCol, 20, 150,
+mkSlider("Пачка ставки (турбо)", ySecR + 112, setCol, 20, 150,
     function() return State.turboBatch end,
     function(v) State.turboBatch = math.floor(v + 0.5) end)
-mkSlider("Лимит паузы (GAP)", ySecR + 170, setCol, 40, 300,
+mkSlider("Лимит паузы (GAP)", ySecR + 144, setCol, 40, 300,
     function() return State.gap end,
     function(v) State.gap = math.floor(v + 0.5) end)
-mkSlider("Макс блоков за копию", ySecR + 202, setCol, 100, 1500,
+mkSlider("Макс блоков за копию", ySecR + 176, setCol, 100, 1500,
     function() return State.maxBlocks end,
     function(v) State.maxBlocks = math.floor(v + 0.5) end)
-mkSlider("Пачка очистки зоны", ySecR + 234, setCol, 10, 80,
+mkSlider("Пачка очистки зоны", ySecR + 208, setCol, 10, 80,
     function() return State.clearBatch end,
     function(v) State.clearBatch = math.floor(v + 0.5) end)
 
