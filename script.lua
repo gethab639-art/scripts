@@ -549,6 +549,7 @@ end))
 local OPT2REAL = {}
 local typeFilter = nil
 local analyzePlayer = nil
+local selectedBuildPlayer = nil
 
 local anaHead = new("Frame", {
     Size = UDim2.new(1, 0, 0, 30),
@@ -658,6 +659,7 @@ local DROP_W = 220
 
 local plrDrop = mkMiniDropdown(anaHead, {}, "-", function(disp)
     local real = OPT2REAL[disp] or disp
+    selectedBuildPlayer = real
     typeFilter = nil
     pcall(analyzePlayer, real)
 end, DROP_W)
@@ -2111,12 +2113,6 @@ local buildStrip = new("Frame", {
     BackgroundTransparency = 1,
 }, pageAnalyze)
 
-local ddWrap = new("Frame", {
-    Size = UDim2.new(0.34, -4, 0, 26),
-    BackgroundTransparency = 1,
-    ZIndex = 5,
-}, buildStrip)
-
 local function stripBtn(txt, xF, xO, wF, wO, cb, isPrimary)
     local b = new("TextButton", {
         Size = UDim2.new(wF, wO, 0, 26),
@@ -2253,107 +2249,24 @@ local function mkSlider(txt, yPos, parent, minV, maxV, getF, setF)
     return row
 end
 
-local function mkDropdown(txt, yPos, parent)
-    local head = new("TextButton", {
-        Size = UDim2.new(1, 0, 0, 26),
-        Position = UDim2.new(0, 0, 0, yPos),
-        BackgroundColor3 = THEME.Panel,
-        Text = txt,
-        TextColor3 = THEME.Text,
-        TextSize = 12,
-        Font = Enum.Font.GothamBold,
-        BorderSizePixel = 0,
-        AutoButtonColor = true,
-        TextXAlignment = Enum.TextXAlignment.Left,
-        ZIndex = 14,
-    }, parent)
-    corner(head, 8)
-    stroke(head, THEME.Outline, 0.3, 1)
-    new("UIPadding", { PaddingLeft = UDim.new(0, 10) }, head)
-    local open = false
-    local list = new("ScrollingFrame", {
-        Size = UDim2.new(1, 0, 0, 0),
-        Position = UDim2.new(0, 0, 0, yPos + 28),
-        BackgroundColor3 = THEME.Main,
-        BorderSizePixel = 0,
-        Visible = false,
-        ScrollBarThickness = 3,
-        ScrollBarImageColor3 = THEME.Accent,
-        CanvasSize = UDim2.new(0, 0, 0, 0),
-        AutomaticCanvasSize = Enum.AutomaticSize.Y,
-        ZIndex = 15,
-    }, parent)
-    corner(list, 8)
-    new("UIListLayout", { Padding = UDim.new(0, 2) }, list)
-    local opts = {}
-    local chosen = nil
-    local function rebuild()
-        for _, c in ipairs(list:GetChildren()) do
-            if c:IsA("TextButton") then c:Destroy() end
-        end
-        for _, o in ipairs(opts) do
-            local ob = new("TextButton", {
-                Size = UDim2.new(1, -6, 0, 22),
-                BackgroundColor3 = (o == chosen) and THEME.Accent or THEME.Bg,
-                Text = o,
-                TextColor3 = (o == chosen) and THEME.Bg or THEME.Text,
-                TextSize = 11,
-                Font = Enum.Font.Gotham,
-                BorderSizePixel = 0,
-                TextXAlignment = Enum.TextXAlignment.Left,
-                ZIndex = 16,
-            }, list)
-            corner(ob, 5)
-            new("UIPadding", { PaddingLeft = UDim.new(0, 8) }, ob)
-            trackConn(ob.MouseButton1Click:Connect(function()
-                chosen = o
-                head.Text = txt .. ": " .. o
-                list.Visible = false
-                open = false
-                list.Size = UDim2.new(1, 0, 0, 0)
-            end))
-        end
-    end
-    trackConn(head.MouseButton1Click:Connect(function()
-        open = not open
-        list.Visible = open
-        if open then
-            rebuild()
-            local n = #opts
-            list.Size = UDim2.new(1, 0, 0, math.min(n, 5) * 24 + 4)
-        else
-            list.Size = UDim2.new(1, 0, 0, 0)
-        end
-    end))
-    return {
-        setOptions = function(o)
-            opts = o
-            if open then rebuild() end
-        end,
-        get = function() return chosen end,
-    }
-end
-
-local dd = mkDropdown("Игрок", 0, ddWrap)
-
-stripBtn("КОПИРОВАТЬ", 0.34, 2, 0.22, -2, function()
-    local sel = dd.get()
-    if not sel then
-        setStatus("Выбери игрока в списке!", THEME.Danger)
+stripBtn("КОПИРОВАТЬ", 0, 2, 0.34, -2, function()
+    if not selectedBuildPlayer or not Players:FindFirstChild(selectedBuildPlayer) then
+        setStatus("Сначала выбери игрока в списке сверху!", THEME.Danger)
         return
     end
-    copyBuild(sel)
+    copyBuild(selectedBuildPlayer)
 end, true)
-stripBtn("ЛУЧШИЙ", 0.56, 2, 0.14, -2, function()
+stripBtn("ЛУЧШИЙ", 0.34, 2, 0.22, -2, function()
     local list = listBuilders()
     if #list == 0 then
         setStatus("Никто не строил", THEME.Danger)
         return
     end
-    dd.setOptions(list)
+    selectedBuildPlayer = list[1]
+    pcall(analyzePlayer, list[1])
     copyBuild(list[1])
 end, false)
-stripBtn("ОЧИСТИТЬ", 0.70, 2, 0.16, -2, function()
+stripBtn("ОЧИСТИТЬ", 0.56, 2, 0.22, -2, function()
     if State.building then return end
     State.stopBuild = false
     setStatus("Чищу зону...")
@@ -2362,7 +2275,7 @@ stripBtn("ОЧИСТИТЬ", 0.70, 2, 0.16, -2, function()
         setStatus("Удалено блоков: " .. n, THEME.Ok)
     end)
 end, false)
-stripBtn("СТОП", 0.86, 2, 0.14, -2, function()
+stripBtn("СТОП", 0.78, 2, 0.22, -2, function()
     State.stopBuild = true
     setStatus("Останавливаю...", THEME.Danger)
 end, false)
@@ -2404,25 +2317,14 @@ mkSlider("Задержка блока", ySecR + 108, setCol, 0.05, 1.0,
     function() return State.blockDelay end,
     function(v) State.blockDelay = v end)
 
-local function refreshBuildPlayers()
-    local list = listBuilders()
-    dd.setOptions(list)
-end
-
-trackConn(tabBtns.build.MouseButton1Click:Connect(function()
-    pcall(refreshBuildPlayers)
-end))
-
 trackConn(Players.PlayerAdded:Connect(function()
     task.wait(1)
     pcall(refreshOptions)
-    pcall(refreshBuildPlayers)
 end))
 
 trackConn(Players.PlayerRemoving:Connect(function(plr)
     task.wait(1)
     pcall(refreshOptions)
-    pcall(refreshBuildPlayers)
     if nameLabel.Text == plr.Name then
         nameLabel.Text = "Выбери игрока"
         baseSwatch.BackgroundColor3 = THEME.Accent
@@ -2451,7 +2353,6 @@ end
 task.spawn(function()
     task.wait(0.3)
     pcall(refreshOptions)
-    pcall(refreshBuildPlayers)
 end)
 
 selectTab("analyze")
