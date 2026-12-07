@@ -205,17 +205,17 @@ local function getTool(name)
 end
 
 local THEME = {
-    Bg      = Color3.fromRGB(15, 15, 20),
-    Main    = Color3.fromRGB(22, 22, 30),
-    Panel   = Color3.fromRGB(30, 30, 42),
-    Accent  = Color3.fromRGB(130, 95, 255),
-    Accent2 = Color3.fromRGB(88, 180, 255),
+    Bg      = Color3.fromRGB(20, 15, 10),
+    Main    = Color3.fromRGB(28, 21, 14),
+    Panel   = Color3.fromRGB(38, 29, 19),
+    Accent  = Color3.fromRGB(255, 140, 40),
+    Accent2 = Color3.fromRGB(255, 195, 75),
     Gold    = Color3.fromRGB(255, 200, 70),
     Danger  = Color3.fromRGB(255, 85, 95),
     Ok      = Color3.fromRGB(90, 230, 130),
-    Text    = Color3.fromRGB(235, 238, 245),
-    Dim     = Color3.fromRGB(140, 145, 165),
-    Outline = Color3.fromRGB(50, 52, 72),
+    Text    = Color3.fromRGB(248, 242, 232),
+    Dim     = Color3.fromRGB(170, 152, 132),
+    Outline = Color3.fromRGB(78, 58, 38),
 }
 
 local conns = State.conns
@@ -279,7 +279,7 @@ local iconBtn = new("TextButton", {
     AutoButtonColor = true,
 }, gui)
 corner(iconBtn, 10)
-gradient(iconBtn, Color3.fromRGB(72, 52, 160), Color3.fromRGB(28, 26, 48), 90)
+gradient(iconBtn, Color3.fromRGB(160, 85, 20), Color3.fromRGB(45, 30, 14), 90)
 stroke(iconBtn, THEME.Accent, 0.25, 1.5)
 
 local function getScreenSize()
@@ -316,7 +316,7 @@ local topBar = new("Frame", {
     BorderSizePixel = 0,
 }, win)
 corner(topBar, 12)
-local topGrad = gradient(topBar, Color3.fromRGB(38, 34, 66), THEME.Bg, 0)
+local topGrad = gradient(topBar, Color3.fromRGB(66, 44, 20), THEME.Bg, 0)
 new("Frame", {
     Size = UDim2.new(1, 0, 0, 14),
     Position = UDim2.new(0, 0, 1, -14),
