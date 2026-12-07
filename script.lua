@@ -23,9 +23,11 @@ local State = {
     replaceBlocks = true,
     seen       = {},
     conns      = {},
+    turboBatch = 80,
+    gap        = 120,
+    maxBlocks  = 500,
+    clearBatch = 40,
 }
-
-local MAX_BLOCKS = 500
 
 local CONTROLLER_NAMES = {
     SwitchBig = true, Button = true, CarSeat = true, Switch = true,
@@ -292,10 +294,10 @@ local function getScreenSize()
 end
 
 local scr0 = getScreenSize()
-local WIN_W = math.min(620, math.floor(scr0.X * 0.92))
-local WIN_H = math.min(460, math.floor(scr0.Y * 0.82))
+local WIN_W = math.min(660, math.floor(scr0.X * 0.94))
+local WIN_H = math.min(600, math.floor(scr0.Y * 0.92))
 if WIN_W < 380 then WIN_W = 380 end
-if WIN_H < 300 then WIN_H = 300 end
+if WIN_H < 340 then WIN_H = 340 end
 
 local win = new("Frame", {
     Size = UDim2.fromOffset(WIN_W, WIN_H),
@@ -1394,11 +1396,11 @@ local function phasePlace(entries, myZone, theirZone)
         if not placeRF then return 0 end
         local startN = countNew(before)
         local fired = 0
-        local BATCH = 80
-        local GAP = 120
+        local BATCH = State.turboBatch
+        local GAP = State.gap
         for i, entry in ipairs(list) do
             if State.stopBuild then break end
-            if fired >= (budget or MAX_BLOCKS) then break end
+            if fired >= (budget or State.maxBlocks) then break end
             local chNow = player.Character
             if not (chNow and chNow:FindFirstChild("BuildingTool")) then
                 bt = getTool("BuildingTool")
@@ -1500,7 +1502,7 @@ local function phasePlace(entries, myZone, theirZone)
     for gi, bName in ipairs(order) do
         if State.stopBuild then break end
         local g = groups[bName]
-        local budget = MAX_BLOCKS - firedAll
+        local budget = State.maxBlocks - firedAll
         if budget <= 0 then break end
         local firedN = turboFire(g, before, "Ставлю " .. bName .. " " .. gi .. "/" .. #order, budget)
         firedAll = firedAll + firedN
@@ -1992,7 +1994,7 @@ local function clearZone()
     local dTool = getTool("DeleteTool") or getTool("DeletingTool")
     local delRF = dTool and dTool:FindFirstChild("RF") or nil
     if not delRF then return 0 end
-    local BATCH = 40
+    local BATCH = State.clearBatch
     for i = 1, n, BATCH do
         if State.stopBuild then break end
         local chNow = player.Character
@@ -2320,10 +2322,14 @@ stripBtn("СТОП", 0.78, 2, 0.22, -2, function()
     setStatus("Останавливаю...", THEME.Danger)
 end, false)
 
-local setCol = new("Frame", {
+local setCol = new("ScrollingFrame", {
     Size = UDim2.new(1, -16, 1, -12),
     Position = UDim2.fromOffset(8, 6),
     BackgroundTransparency = 1,
+    ScrollBarThickness = 4,
+    ScrollBarImageColor3 = THEME.Accent,
+    CanvasSize = UDim2.new(0, 0, 0, 300),
+    BorderSizePixel = 0,
 }, pageBuild)
 
 local ySecR = mkSectionHead("НАСТРОЙКИ КОПИРОВАНИЯ", 0, setCol)
@@ -2342,6 +2348,18 @@ mkToggle("Заменять блоки, которых нет", ySecR + 80, setCo
 mkSlider("Задержка блока", ySecR + 108, setCol, 0.05, 1.0,
     function() return State.blockDelay end,
     function(v) State.blockDelay = v end)
+mkSlider("Пачка ставки (турбо)", ySecR + 140, setCol, 20, 150,
+    function() return State.turboBatch end,
+    function(v) State.turboBatch = math.floor(v + 0.5) end)
+mkSlider("Лимит паузы (GAP)", ySecR + 172, setCol, 40, 300,
+    function() return State.gap end,
+    function(v) State.gap = math.floor(v + 0.5) end)
+mkSlider("Макс блоков за копию", ySecR + 204, setCol, 100, 1500,
+    function() return State.maxBlocks end,
+    function(v) State.maxBlocks = math.floor(v + 0.5) end)
+mkSlider("Пачка очистки зоны", ySecR + 236, setCol, 10, 80,
+    function() return State.clearBatch end,
+    function(v) State.clearBatch = math.floor(v + 0.5) end)
 
 trackConn(Players.PlayerAdded:Connect(function()
     task.wait(1)
