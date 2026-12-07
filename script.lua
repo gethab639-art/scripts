@@ -1,83 +1,37 @@
 if game.PlaceId ~= 537413528 then
-    warn("[DUPE] Это не Build A Boat For Treasure")
+    warn("[STUDIO] запусти скрипт в Build A Boat For Treasure")
     return
 end
 
-local Players = game:GetService("Players")
-local RunService = game:GetService("RunService")
-local UserInput = game:GetService("UserInputService")
-local GuiService = game:GetService("GuiService")
-local Workspace = game:GetService("Workspace")
+pcall(function() if getgenv().BABFT_STUDIO_UNLOAD then getgenv().BABFT_STUDIO_UNLOAD() end end)
 
-local LocalPlayer = Players.LocalPlayer
-local player = LocalPlayer
+local Players      = game:GetService("Players")
+local RunService   = game:GetService("RunService")
+local UserInput    = game:GetService("UserInputService")
+local GuiService   = game:GetService("GuiService")
+
+local player   = Players.LocalPlayer
 local Backpack = player:WaitForChild("Backpack")
 
-if getgenv().BABFT_DUPE_UNLOAD then
-    pcall(getgenv().BABFT_DUPE_UNLOAD)
-    getgenv().BABFT_DUPE_UNLOAD = nil
-end
-
-local THEME = {
-    Bg = Color3.fromRGB(16, 16, 20),
-    Main = Color3.fromRGB(24, 24, 30),
-    Card = Color3.fromRGB(33, 33, 41),
-    CardLine = Color3.fromRGB(46, 46, 56),
-    Accent = Color3.fromRGB(255, 170, 40),
-    AccentDim = Color3.fromRGB(120, 84, 24),
-    Text = Color3.fromRGB(235, 235, 240),
-    Dim = Color3.fromRGB(148, 148, 160),
-    Good = Color3.fromRGB(95, 205, 125),
-    Bad = Color3.fromRGB(235, 90, 90),
-    Font = Enum.Font.Gotham,
-    FontBold = Enum.Font.GothamBold,
+local State = {
+    building   = false,
+    stopBuild  = false,
+    blockDelay = 0.25,
+    copyProps  = true,
+    copyMech   = true,
+    buyMissing = true,
+    replaceBlocks = true,
+    seen       = {},
+    conns      = {},
 }
 
 local MAX_BLOCKS = 500
 
 local CONTROLLER_NAMES = {
-    Switch = true, SwitchBig = true, Button = true, CarSeat = true,
-    PilotSeat = true, SensorBlock = true, RemoteController = true,
+    SwitchBig = true, Button = true, CarSeat = true, Switch = true,
+    SensorBlock = true, RemoteController = true, PilotSeat = true,
     Lever = true, Gate = true, Delay = true,
 }
-
-local State = {
-    building = false,
-    stopBuild = false,
-    blockDelay = 0.25,
-    copyProps = true,
-    copyMech = true,
-    replaceBlocks = true,
-    seen = {},
-    conns = {},
-    busy = false,
-    analysis = nil,
-    analysisPlr = nil,
-    missing = {},
-    gui = nil,
-    statusCb = nil,
-}
-
-local warnedOnce = {}
-local function warnOnce(key, msg)
-    if warnedOnce[key] then return end
-    warnedOnce[key] = true
-    warn("[DUPE] " .. (msg or key))
-end
-
-local function trackConn(c)
-    if c then
-        State.conns[#State.conns + 1] = c
-    end
-    return c
-end
-
-local function setStatus(text)
-    if State.statusCb then
-        State.statusCb(tostring(text or ""))
-    end
-    print("[DUPE] " .. tostring(text or ""))
-end
 
 local BKEYS = {
     BindFire = true, BindActivate = true,
@@ -135,9 +89,34 @@ local BOOL_PROP_REMOTE = {
     ShowCrosshairs = "Crosshairs",
 }
 
+local function teamNameOf(plr)
+    local t = plr and plr.Team
+    if t and t.Name and t.Name ~= "" then return t.Name end
+    local ok, tc = pcall(function() return tostring(plr.TeamColor) end)
+    if ok and tc then return tc end
+    return "?"
+end
+
+local function teamColorOf(plr)
+    local c = nil
+    pcall(function() c = plr.TeamColor.Color end)
+    if c then return c end
+    return Color3.fromRGB(120, 200, 255)
+end
+
 local function blocksFolderOf(plrName)
     local f = workspace:FindFirstChild("Blocks")
     return f and f:FindFirstChild(plrName)
+end
+
+local function countBlocksOf(plrName)
+    local f = blocksFolderOf(plrName)
+    if not f then return 0 end
+    local n = 0
+    for _, m in ipairs(f:GetChildren()) do
+        if m:IsA("Model") and m:FindFirstChild("PPart") then n = n + 1 end
+    end
+    return n
 end
 
 local function zoneObjOf(plrName)
@@ -161,6 +140,18 @@ local function zoneObjOf(plrName)
         end
     end)
     return res
+end
+
+local function zoneBoundsOf(zoneObj)
+    if not zoneObj then return nil, nil end
+    if zoneObj:IsA("BasePart") then
+        return zoneObj.CFrame, zoneObj.Size
+    end
+    local ok, cf, sz = pcall(function()
+        return zoneObj:GetBoundingBox()
+    end)
+    if ok and cf then return cf, sz end
+    return nil, nil
 end
 
 local function waitAlive()
@@ -189,6 +180,797 @@ local function getTool(name)
     return ch and ch:FindFirstChild(name)
 end
 
+local THEME = {
+    Bg      = Color3.fromRGB(15, 15, 20),
+    Main    = Color3.fromRGB(22, 22, 30),
+    Panel   = Color3.fromRGB(30, 30, 42),
+    Accent  = Color3.fromRGB(130, 95, 255),
+    Accent2 = Color3.fromRGB(88, 180, 255),
+    Gold    = Color3.fromRGB(255, 200, 70),
+    Danger  = Color3.fromRGB(255, 85, 95),
+    Ok      = Color3.fromRGB(90, 230, 130),
+    Text    = Color3.fromRGB(235, 238, 245),
+    Dim     = Color3.fromRGB(140, 145, 165),
+    Outline = Color3.fromRGB(50, 52, 72),
+}
+
+local conns = State.conns
+local function trackConn(c)
+    table.insert(conns, c)
+    return c
+end
+
+local function new(class, props, parent)
+    local obj = Instance.new(class)
+    for k, v in pairs(props) do
+        pcall(function() obj[k] = v end)
+    end
+    if parent then pcall(function() obj.Parent = parent end) end
+    return obj
+end
+
+local function corner(obj, r)
+    return new("UICorner", { CornerRadius = UDim.new(0, r or 8) }, obj)
+end
+
+local function gradient(obj, c1, c2, rot)
+    return new("UIGradient", {
+        Color = ColorSequence.new(c1, c2),
+        Rotation = rot or 90,
+    }, obj)
+end
+
+local function stroke(obj, color, transparency, thickness)
+    return new("UIStroke", {
+        Color = color or THEME.Outline,
+        Transparency = transparency or 0.4,
+        Thickness = thickness or 1,
+    }, obj)
+end
+
+local guiParent = nil
+pcall(function() if gethui then guiParent = gethui() end end)
+if not guiParent then
+    pcall(function() guiParent = game:GetService("CoreGui") end)
+end
+if not guiParent then
+    guiParent = player:WaitForChild("PlayerGui")
+end
+
+local gui = new("ScreenGui", {
+    Name = "BABFT_STUDIO",
+    ResetOnSpawn = false,
+    ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+    IgnoreGuiInset = true,
+}, guiParent)
+
+local iconBtn = new("TextButton", {
+    Size = UDim2.fromOffset(44, 44),
+    Position = UDim2.new(0, 12, 0.35, 0),
+    BackgroundColor3 = THEME.Panel,
+    Text = "🌊",
+    TextSize = 18,
+    TextColor3 = THEME.Text,
+    Font = Enum.Font.GothamBold,
+    AutoButtonColor = true,
+}, gui)
+corner(iconBtn, 10)
+gradient(iconBtn, Color3.fromRGB(72, 52, 160), Color3.fromRGB(28, 26, 48), 90)
+stroke(iconBtn, THEME.Accent, 0.25, 1.5)
+
+local function getScreenSize()
+    local s = Vector2.new(1280, 720)
+    pcall(function()
+        local vp = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize
+        if vp then s = Vector2.new(vp.X, vp.Y) end
+    end)
+    return s
+end
+
+local scr0 = getScreenSize()
+local WIN_W = math.min(620, math.floor(scr0.X * 0.92))
+local WIN_H = math.min(460, math.floor(scr0.Y * 0.82))
+if WIN_W < 380 then WIN_W = 380 end
+if WIN_H < 300 then WIN_H = 300 end
+
+local win = new("Frame", {
+    Size = UDim2.fromOffset(WIN_W, WIN_H),
+    Position = UDim2.new(0.5, -WIN_W / 2, 0.5, -WIN_H / 2),
+    BackgroundColor3 = THEME.Bg,
+    BorderSizePixel = 0,
+    ClipsDescendants = true,
+    Active = true,
+    Visible = true,
+}, gui)
+corner(win, 12)
+gradient(win, THEME.Main, THEME.Bg, 115)
+stroke(win, THEME.Accent, 0.35, 1.5)
+
+local topBar = new("Frame", {
+    Size = UDim2.new(1, 0, 0, 38),
+    BackgroundColor3 = THEME.Panel,
+    BorderSizePixel = 0,
+}, win)
+corner(topBar, 12)
+local topGrad = gradient(topBar, Color3.fromRGB(38, 34, 66), THEME.Bg, 0)
+new("Frame", {
+    Size = UDim2.new(1, 0, 0, 14),
+    Position = UDim2.new(0, 0, 1, -14),
+    BackgroundColor3 = THEME.Panel,
+    BorderSizePixel = 0,
+}, topBar)
+
+new("TextLabel", {
+    Size = UDim2.new(0, 24, 1, 0),
+    Position = UDim2.new(0, 10, 0, 0),
+    BackgroundTransparency = 1,
+    Text = "\u{1F30A}",
+    TextColor3 = THEME.Accent,
+    TextSize = 16,
+    Font = Enum.Font.GothamBold,
+    TextXAlignment = Enum.TextXAlignment.Left,
+}, topBar)
+
+new("TextLabel", {
+    Size = UDim2.new(0, 220, 1, 0),
+    Position = UDim2.new(0, 36, 0, 0),
+    BackgroundTransparency = 1,
+    Text = "BABFT STUDIO",
+    TextColor3 = THEME.Text,
+    TextSize = 14,
+    Font = Enum.Font.GothamBold,
+    TextXAlignment = Enum.TextXAlignment.Left,
+}, topBar)
+
+local btnMin = new("TextButton", {
+    Size = UDim2.new(0, 28, 0, 24),
+    Position = UDim2.new(1, -104, 0, 7),
+    BackgroundColor3 = THEME.Outline,
+    Text = "-",
+    TextColor3 = THEME.Text,
+    TextSize = 16,
+    Font = Enum.Font.GothamBold,
+    BorderSizePixel = 0,
+    AutoButtonColor = true,
+}, topBar)
+corner(btnMin, 7)
+
+local btnClose = new("TextButton", {
+    Size = UDim2.new(0, 28, 0, 24),
+    Position = UDim2.new(1, -68, 0, 7),
+    BackgroundColor3 = THEME.Danger,
+    Text = "X",
+    TextColor3 = THEME.Text,
+    TextSize = 14,
+    Font = Enum.Font.GothamBold,
+    BorderSizePixel = 0,
+    AutoButtonColor = true,
+}, topBar)
+corner(btnClose, 7)
+
+local function setStatus(txt, color)
+    if State.statusLabel then
+        State.statusLabel.Text = txt
+        State.statusLabel.TextColor3 = color or THEME.Text
+    end
+end
+
+local tabRow = new("Frame", {
+    Size = UDim2.new(1, -16, 0, 34),
+    Position = UDim2.new(0, 8, 0, 38),
+    BackgroundColor3 = THEME.Bg,
+    BorderSizePixel = 0,
+}, win)
+corner(tabRow, 9)
+stroke(tabRow, THEME.Outline, 0.15, 1)
+
+new("Frame", {
+    Size = UDim2.new(0, 1, 1, -12),
+    Position = UDim2.new(0.5, -0.5, 0, 6),
+    BackgroundColor3 = THEME.Outline,
+    BackgroundTransparency = 0.2,
+    BorderSizePixel = 0,
+    ZIndex = 2,
+}, tabRow)
+
+local pageArea = new("Frame", {
+    Size = UDim2.new(1, -16, 1, -78),
+    Position = UDim2.new(0, 8, 0, 74),
+    BackgroundTransparency = 1,
+}, win)
+
+local pageAnalyze = new("Frame", {
+    Size = UDim2.new(1, 0, 1, 0),
+    BackgroundTransparency = 1,
+}, pageArea)
+
+local pageBuild = new("Frame", {
+    Size = UDim2.new(1, 0, 1, 0),
+    BackgroundTransparency = 1,
+    Visible = false,
+}, pageArea)
+
+local tabBtns = {}
+local function mkTabBtn(txt, xFrac, tabName)
+    local b = new("TextButton", {
+        Size = UDim2.new(0.5, -6, 1, -8),
+        Position = UDim2.new(xFrac, xFrac == 0 and 2 or 4, 0, 4),
+        BackgroundTransparency = 1,
+        Text = txt,
+        TextColor3 = THEME.Dim,
+        TextSize = 13,
+        Font = Enum.Font.GothamBold,
+        BorderSizePixel = 0,
+        AutoButtonColor = false,
+        ClipsDescendants = true,
+        ZIndex = 2,
+    }, tabRow)
+    corner(b, 7)
+    tabBtns[tabName] = b
+    return b
+end
+
+mkTabBtn("АНАЛИЗ", 0, "analyze")
+mkTabBtn("БИЛД", 0.5, "build")
+
+local function selectTab(name)
+    for tabName, btn in pairs(tabBtns) do
+        local active = (tabName == name)
+        btn.BackgroundTransparency = active and 0 or 1
+        if active then btn.BackgroundColor3 = THEME.Accent end
+        btn.TextColor3 = active and THEME.Bg or THEME.Dim
+        for _, d in ipairs(btn:GetChildren()) do
+            if d:IsA("UIGradient") then d:Destroy() end
+        end
+        if active then gradient(btn, THEME.Accent, THEME.Accent2, 0) end
+    end
+    pageAnalyze.Visible = (name == "analyze")
+    pageBuild.Visible = (name == "build")
+end
+
+trackConn(tabBtns.analyze.MouseButton1Click:Connect(function() selectTab("analyze") end))
+trackConn(tabBtns.build.MouseButton1Click:Connect(function() selectTab("build") end))
+
+local minimized = false
+trackConn(btnMin.MouseButton1Click:Connect(function()
+    minimized = not minimized
+    pageArea.Visible = not minimized
+    win.Size = minimized and UDim2.fromOffset(WIN_W, 38) or UDim2.fromOffset(WIN_W, WIN_H)
+end))
+
+trackConn(btnClose.MouseButton1Click:Connect(function()
+    win.Visible = false
+end))
+
+trackConn(UserInput.InputBegan:Connect(function(i, gp)
+    if not gp and i.KeyCode == Enum.KeyCode.RightShift then
+        win.Visible = not win.Visible
+    end
+end))
+
+local function makeDraggable(handle, target)
+    local dragging = false
+    local moved = false
+    local accX, accY = 0, 0
+    local startX, startY = 0, 0
+    local function bind(el)
+        el.InputBegan:Connect(function(i)
+            if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+                dragging = true
+                moved = false
+                accX, accY = 0, 0
+                local ok, ap = pcall(function() return target.AbsolutePosition end)
+                if ok and ap then
+                    startX, startY = ap.X, ap.Y
+                else
+                    startX = target.Position.X.Offset
+                    startY = target.Position.Y.Offset
+                end
+            end
+        end)
+    end
+    bind(handle)
+    for _, ch in ipairs(handle:GetChildren()) do
+        if ch:IsA("TextLabel") or ch:IsA("Frame") then
+            bind(ch)
+        end
+    end
+    trackConn(UserInput.InputChanged:Connect(function(i)
+        if not dragging then return end
+        if i.UserInputType ~= Enum.UserInputType.MouseMovement and i.UserInputType ~= Enum.UserInputType.Touch then return end
+        accX = accX + i.Delta.X
+        accY = accY + i.Delta.Y
+        local dx, dy = accX, accY
+        if math.abs(dx) + math.abs(dy) > 8 then moved = true end
+        local scr = getScreenSize()
+        pcall(function()
+            local gs = gui.AbsoluteSize
+            if gs.X > 1 and gs.Y > 1 then scr = gs end
+        end)
+        local w, h = 40, 40
+        pcall(function()
+            w = target.AbsoluteSize.X
+            h = target.AbsoluteSize.Y
+        end)
+        local topInset = 0
+        pcall(function()
+            topInset = GuiService:GetGuiInset().Y
+        end)
+        local nx = startX + dx
+        local ny = startY + dy
+        if nx < 0 then nx = 0 end
+        if ny < topInset then ny = topInset end
+        if nx > scr.X - w then nx = math.max(0, scr.X - w) end
+        if ny > scr.Y - h then ny = math.max(0, scr.Y - h) end
+        target.Position = UDim2.fromOffset(nx, ny)
+    end))
+    trackConn(UserInput.InputEnded:Connect(function(i)
+        if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+            dragging = false
+        end
+    end))
+    return {
+        moved = function() return moved end,
+    }
+end
+
+local iconDrag = makeDraggable(iconBtn, iconBtn)
+makeDraggable(topBar, win)
+
+trackConn(iconBtn.MouseButton1Click:Connect(function()
+    if iconDrag.moved() then return end
+    win.Visible = not win.Visible
+end))
+
+local OPT2REAL = {}
+local typeFilter = nil
+local analyzePlayer = nil
+
+local anaHead = new("Frame", {
+    Size = UDim2.new(1, 0, 0, 30),
+    BackgroundTransparency = 1,
+    ZIndex = 20,
+}, pageAnalyze)
+
+local nameLabel = new("TextLabel", {
+    Size = UDim2.new(0, 170, 1, 0),
+    Position = UDim2.fromOffset(0, 0),
+    BackgroundTransparency = 1,
+    Text = "Выбери игрока",
+    TextColor3 = THEME.Text,
+    TextSize = 13,
+    Font = Enum.Font.GothamBold,
+    TextXAlignment = Enum.TextXAlignment.Left,
+    TextTruncate = Enum.TextTruncate.AtEnd,
+}, anaHead)
+
+local baseSwatch = new("Frame", {
+    Size = UDim2.fromOffset(16, 16),
+    Position = UDim2.new(0, 174, 0.5, -8),
+    BackgroundColor3 = THEME.Accent,
+    BorderSizePixel = 0,
+}, anaHead)
+corner(baseSwatch, 5)
+stroke(baseSwatch, THEME.Outline, 0.2, 1)
+
+local function mkMiniDropdown(parent, options, default, cb, width, pos)
+    local opts = options
+    local cur = default or options[1]
+    local row = new("TextButton", {
+        Size = UDim2.new(0, width or 190, 0, 22),
+        Position = pos or UDim2.new(1, -(width or 190), 0.5, -11),
+        BackgroundColor3 = THEME.Panel,
+        Text = tostring(cur),
+        TextColor3 = THEME.Text,
+        TextSize = 12,
+        Font = Enum.Font.Gotham,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        ZIndex = 20,
+    }, parent)
+    corner(row, 5)
+    stroke(row, THEME.Outline, 0.3, 1)
+    local list = new("ScrollingFrame", {
+        Size = UDim2.new(0, 230, 0, 160),
+        Position = UDim2.fromOffset(0, 26),
+        BackgroundColor3 = THEME.Main,
+        BorderSizePixel = 0,
+        ScrollBarThickness = 3,
+        ScrollBarImageColor3 = THEME.Accent,
+        CanvasSize = UDim2.new(0, 0, 0, 0),
+        AutomaticCanvasSize = Enum.AutomaticSize.Y,
+        Visible = false,
+        ZIndex = 21,
+    }, row)
+    corner(list, 6)
+    new("UIListLayout", { Padding = UDim.new(0, 2), SortOrder = Enum.SortOrder.LayoutOrder }, list)
+    local open = false
+    local function rebuild()
+        for _, ch in ipairs(list:GetChildren()) do
+            if ch:IsA("TextButton") then ch:Destroy() end
+        end
+        for _, opt in ipairs(opts) do
+            local ob = new("TextButton", {
+                Size = UDim2.new(1, -4, 0, 22),
+                BackgroundColor3 = THEME.Bg,
+                Text = tostring(opt),
+                TextColor3 = (opt == cur) and THEME.Accent or THEME.Text,
+                TextSize = 11,
+                Font = Enum.Font.Gotham,
+                ZIndex = 22,
+                TextTruncate = Enum.TextTruncate.AtEnd,
+            }, list)
+            corner(ob, 4)
+            ob.MouseButton1Click:Connect(function()
+                cur = opt
+                row.Text = tostring(cur)
+                list.Visible = false
+                open = false
+                pcall(cb, cur)
+            end)
+        end
+    end
+    rebuild()
+    row.MouseButton1Click:Connect(function()
+        open = not open
+        list.Visible = open
+    end)
+    return {
+        Set = function(_, newOpts)
+            opts = newOpts
+            local found = false
+            for _, o in ipairs(newOpts) do
+                if o == cur then found = true break end
+            end
+            if not found then
+                cur = newOpts[1]
+                row.Text = tostring(cur)
+            end
+            rebuild()
+        end,
+    }
+end
+
+local DROP_W = 220
+
+local plrDrop = mkMiniDropdown(anaHead, {}, "-", function(disp)
+    local real = OPT2REAL[disp] or disp
+    typeFilter = nil
+    pcall(analyzePlayer, real)
+end, DROP_W)
+
+local viewport = new("ViewportFrame", {
+    Size = UDim2.new(0.62, -14, 1, -40),
+    Position = UDim2.fromOffset(0, 38),
+    BackgroundColor3 = Color3.fromRGB(10, 10, 16),
+    BorderSizePixel = 0,
+    Ambient = Color3.fromRGB(200, 200, 200),
+    LightColor = Color3.fromRGB(255, 255, 255),
+}, pageAnalyze)
+corner(viewport, 10)
+stroke(viewport, THEME.Accent, 0.45, 1.5)
+
+local worldModel = new("WorldModel", {}, viewport)
+local cam = new("Camera", {}, viewport)
+viewport.CurrentCamera = cam
+cam.CameraType = Enum.CameraType.Scriptable
+
+local camDist = 25
+local yaw = 0
+
+local function clearViewport()
+    for _, ch in ipairs(worldModel:GetChildren()) do
+        pcall(function() ch:Destroy() end)
+    end
+end
+
+local function renderBuild(folder, zoneObj, filterName)
+    clearViewport()
+    local zoneCF, zoneSize = zoneBoundsOf(zoneObj)
+    local models = {}
+    for _, m in ipairs(folder:GetChildren()) do
+        if m:IsA("Model") and m:FindFirstChild("PPart") and (not filterName or m.Name == filterName) then
+            if zoneCF then
+                local rel = zoneCF:PointToObjectSpace(m.PPart.Position)
+                local half = zoneSize / 2 + Vector3.new(5, 5, 5)
+                if math.abs(rel.X) <= half.X and math.abs(rel.Y) <= half.Y and math.abs(rel.Z) <= half.Z then
+                    table.insert(models, m)
+                end
+            else
+                table.insert(models, m)
+            end
+        end
+    end
+    if #models == 0 then return nil end
+    local minV, maxV = nil, nil
+    local corners = {
+        Vector3.new(-1, -1, -1), Vector3.new(1, -1, -1),
+        Vector3.new(-1, 1, -1), Vector3.new(1, 1, -1),
+        Vector3.new(-1, -1, 1), Vector3.new(1, -1, 1),
+        Vector3.new(-1, 1, 1), Vector3.new(1, 1, 1),
+    }
+    for _, m in ipairs(models) do
+        local pp = m.PPart
+        local half = pp.Size / 2
+        for _, c in ipairs(corners) do
+            local wp = (pp.CFrame * CFrame.new(c.X * half.X, c.Y * half.Y, c.Z * half.Z)).Position
+            if not minV then
+                minV, maxV = wp, wp
+            else
+                minV = Vector3.new(math.min(minV.X, wp.X), math.min(minV.Y, wp.Y), math.min(minV.Z, wp.Z))
+                maxV = Vector3.new(math.max(maxV.X, wp.X), math.max(maxV.Y, wp.Y), math.max(maxV.Z, wp.Z))
+            end
+        end
+    end
+    local center = (minV + maxV) / 2
+    local sizeVec = maxV - minV
+    local radius = math.max(sizeVec.Magnitude / 2, 2)
+    camDist = radius / math.tan(math.rad(35)) * 1.1 + 2
+    for _, m in ipairs(models) do
+        local clone = nil
+        pcall(function() clone = m:Clone() end)
+        if clone then
+            local cpp = clone:FindFirstChild("PPart")
+            if cpp then
+                local cf = cpp.CFrame
+                local pos = cf.Position - center
+                cpp.CFrame = CFrame.new(pos) * (cf - cf.Position)
+            end
+            pcall(function() clone.Parent = worldModel end)
+        end
+    end
+    return sizeVec
+end
+
+local INFO_H = 104
+local infoPanel = new("Frame", {
+    Size = UDim2.new(0.38, -8, 0, INFO_H),
+    Position = UDim2.new(0.62, 8, 0, 38),
+    BackgroundColor3 = THEME.Panel,
+    BorderSizePixel = 0,
+}, pageAnalyze)
+corner(infoPanel, 10)
+stroke(infoPanel, THEME.Outline, 0.3, 1)
+
+local infoLabels = {}
+local INFO_KEYS = { "Блоков", "Типов", "Масса", "Размер" }
+for i, key in ipairs(INFO_KEYS) do
+    local row = new("Frame", {
+        Size = UDim2.new(1, -12, 0, 18),
+        Position = UDim2.fromOffset(8, 4 + (i - 1) * 20),
+        BackgroundTransparency = 1,
+    }, infoPanel)
+    new("TextLabel", {
+        Size = UDim2.new(0.5, 0, 1, 0),
+        BackgroundTransparency = 1,
+        Text = key .. ":",
+        TextColor3 = THEME.Dim,
+        TextSize = 11,
+        Font = Enum.Font.Gotham,
+        TextXAlignment = Enum.TextXAlignment.Left,
+    }, row)
+    local t2 = new("TextLabel", {
+        Size = UDim2.new(0.5, -4, 1, 0),
+        Position = UDim2.new(0.5, 4, 0, 0),
+        BackgroundTransparency = 1,
+        Text = "-",
+        TextColor3 = THEME.Text,
+        TextSize = 11,
+        Font = Enum.Font.GothamBold,
+        TextXAlignment = Enum.TextXAlignment.Right,
+    }, row)
+    infoLabels[key] = t2
+end
+
+local function setInfo(key, text)
+    pcall(function() infoLabels[key].Text = text end)
+end
+
+local typePanel = new("ScrollingFrame", {
+    Size = UDim2.new(0.38, -8, 1, -(158 + 8)),
+    Position = UDim2.new(0.62, 8, 0, 150),
+    BackgroundColor3 = THEME.Panel,
+    BorderSizePixel = 0,
+    ScrollBarThickness = 4,
+    ScrollBarImageColor3 = THEME.Accent,
+    CanvasSize = UDim2.new(0, 0, 0, 0),
+    AutomaticCanvasSize = Enum.AutomaticSize.Y,
+}, pageAnalyze)
+corner(typePanel, 10)
+stroke(typePanel, THEME.Outline, 0.3, 1)
+new("UIListLayout", { Padding = UDim.new(0, 2), SortOrder = Enum.SortOrder.LayoutOrder }, typePanel)
+new("UIPadding", {
+    PaddingTop = UDim.new(0, 4), PaddingBottom = UDim.new(0, 4),
+    PaddingLeft = UDim.new(0, 6), PaddingRight = UDim.new(0, 4),
+}, typePanel)
+
+local function clearTypeList()
+    for _, ch in ipairs(typePanel:GetChildren()) do
+        if ch:IsA("Frame") or ch:IsA("TextButton") then ch:Destroy() end
+    end
+end
+
+local rerenderCurrent = nil
+
+local function fillTypeList(counts, colors)
+    clearTypeList()
+    local sum = 0
+    for _, n in pairs(counts) do
+        sum = sum + n
+    end
+    local arr = {}
+    for name, n in pairs(counts) do
+        table.insert(arr, { name = name, n = n })
+    end
+    table.sort(arr, function(a, b) return a.n > b.n end)
+    for i, e in ipairs(arr) do
+        local pct = 0
+        if sum > 0 then pct = math.floor(e.n / sum * 100 + 0.5) end
+        local selected = (typeFilter == e.name)
+        local rowF = new("TextButton", {
+            Size = UDim2.new(1, 0, 0, 28),
+            BackgroundTransparency = 1,
+            Text = "",
+            AutoButtonColor = false,
+            LayoutOrder = i,
+        }, typePanel)
+        local dot = new("Frame", {
+            Size = UDim2.fromOffset(12, 12),
+            Position = UDim2.new(0, 2, 0, 3),
+            BackgroundColor3 = (colors and colors[e.name]) or THEME.Dim,
+            BorderSizePixel = 0,
+        }, rowF)
+        corner(dot, 6)
+        new("TextLabel", {
+            Size = UDim2.new(1, -62, 0, 18),
+            Position = UDim2.fromOffset(18, 0),
+            BackgroundTransparency = 1,
+            Text = e.name .. "  x" .. e.n,
+            TextColor3 = selected and THEME.Accent2 or THEME.Text,
+            TextSize = 11,
+            Font = Enum.Font.Gotham,
+            TextXAlignment = Enum.TextXAlignment.Left,
+            TextTruncate = Enum.TextTruncate.AtEnd,
+        }, rowF)
+        new("TextLabel", {
+            Size = UDim2.fromOffset(38, 18),
+            Position = UDim2.new(1, -40, 0, 0),
+            BackgroundTransparency = 1,
+            Text = pct .. "%",
+            TextColor3 = THEME.Dim,
+            TextSize = 10,
+            Font = Enum.Font.GothamBold,
+            TextXAlignment = Enum.TextXAlignment.Right,
+        }, rowF)
+        local barBg = new("Frame", {
+            Size = UDim2.new(1, -12, 0, 3),
+            Position = UDim2.new(0, 6, 1, -6),
+            BackgroundColor3 = THEME.Outline,
+            BorderSizePixel = 0,
+        }, rowF)
+        corner(barBg, 1)
+        local fillW = pct / 100
+        if fillW < 0.02 then fillW = 0.02 end
+        local barFill = new("Frame", {
+            Size = UDim2.new(fillW, 0, 1, 0),
+            BackgroundColor3 = THEME.Accent2,
+            BorderSizePixel = 0,
+        }, barBg)
+        corner(barFill, 1)
+        rowF.MouseButton1Click:Connect(function()
+            if typeFilter == e.name then typeFilter = nil else typeFilter = e.name end
+            if rerenderCurrent then pcall(rerenderCurrent) end
+        end)
+    end
+end
+
+local curFolder = nil
+local curAnalyzed = nil
+local liveConns = {}
+local livePending = false
+
+local function clearLive()
+    for _, c in ipairs(liveConns) do
+        pcall(function() c:Disconnect() end)
+    end
+    liveConns = {}
+end
+
+local function scheduleLive(plrName)
+    if livePending then return end
+    livePending = true
+    task.delay(0.6, function()
+        livePending = false
+        if curAnalyzed == plrName then
+            pcall(analyzePlayer, plrName)
+        end
+    end)
+end
+
+function analyzePlayer(plrName)
+    local plr = Players:FindFirstChild(plrName)
+    nameLabel.Text = plrName
+    baseSwatch.BackgroundColor3 = teamColorOf(plr)
+    local folder = blocksFolderOf(plrName)
+    if not folder then
+        setInfo("Блоков", "нет постройки")
+        setInfo("Типов", "-")
+        setInfo("Масса", "-")
+        setInfo("Размер", "-")
+        clearViewport()
+        clearTypeList()
+        clearLive()
+        curAnalyzed = nil
+        curFolder = nil
+        return
+    end
+    curFolder = folder
+    local total = 0
+    local mass = 0
+    local counts = {}
+    local colors = {}
+    for _, m in ipairs(folder:GetChildren()) do
+        if m:IsA("Model") and m:FindFirstChild("PPart") then
+            total = total + 1
+            counts[m.Name] = (counts[m.Name] or 0) + 1
+            pcall(function() mass = mass + m.PPart:GetMass() end)
+            if not colors[m.Name] then
+                colors[m.Name] = m.PPart.Color
+            end
+        end
+    end
+    local nTypes = 0
+    for _ in pairs(counts) do nTypes = nTypes + 1 end
+    setInfo("Блоков", tostring(total))
+    setInfo("Типов", tostring(nTypes))
+    if mass > 0 then
+        setInfo("Масса", string.format("%.0f", mass))
+    else
+        setInfo("Масса", "-")
+    end
+    local sizeVec = renderBuild(folder, zoneObjOf(plrName), typeFilter)
+    if sizeVec then
+        setInfo("Размер", string.format("%.0f x %.0f x %.0f", sizeVec.X, sizeVec.Y, sizeVec.Z))
+    else
+        setInfo("Размер", "-")
+    end
+    fillTypeList(counts, colors)
+    curAnalyzed = plrName
+    clearLive()
+    table.insert(liveConns, folder.ChildAdded:Connect(function() scheduleLive(plrName) end))
+    table.insert(liveConns, folder.ChildRemoved:Connect(function() scheduleLive(plrName) end))
+end
+
+rerenderCurrent = function()
+    if curFolder and curAnalyzed then
+        renderBuild(curFolder, zoneObjOf(curAnalyzed), typeFilter)
+    end
+end
+
+local function refreshOptions()
+    local names = {}
+    OPT2REAL = {}
+    for _, pl in ipairs(Players:GetPlayers()) do
+        if pl ~= player then
+            local disp = pl.Name .. " [" .. teamNameOf(pl) .. "] " .. countBlocksOf(pl.Name)
+            OPT2REAL[disp] = pl.Name
+            table.insert(names, disp)
+        end
+    end
+    table.sort(names)
+    pcall(function() plrDrop:Set(names) end)
+end
+
+trackConn(RunService.RenderStepped:Connect(function(dt)
+    if not win.Visible then return end
+    yaw = yaw + dt * 0.5
+    pcall(function()
+        cam.CFrame = CFrame.fromEulerAnglesYXZ(-0.4, yaw, 0) * CFrame.new(0, 0, camDist)
+    end)
+    pcall(function()
+        topGrad.Rotation = (os.clock() * 40) % 360
+    end)
+end))
+
 local NOT_BLOCKS = { Gold = true }
 
 local function getOwned()
@@ -215,18 +997,12 @@ local function getBlockAmount(name, owned)
     return 0
 end
 
-local function getRealBlockCount(name)
-    local data = player:FindFirstChild("Data")
-    if data then
-        local item = data:FindFirstChild(name)
-        if item and item.Value ~= nil then
-            local used = item:FindFirstChild("Used")
-            local usedVal = (used and tonumber(used.Value)) or 0
-            local total = tonumber(item.Value) or 0
-            return math.max(0, math.floor(total - usedVal))
-        end
-    end
-    return 0
+local function buyBlock(name, qty)
+    local ok = pcall(function()
+        workspace.ItemBoughtFromShop:InvokeServer(name, qty)
+    end)
+    task.wait(0.3)
+    return ok and getBlockAmount(name) > 0
 end
 
 local function bestOwnedBlock(owned)
@@ -363,9 +1139,11 @@ end
 local function readBuild(plrName)
     local folder = blocksFolderOf(plrName)
     if not folder then return nil end
+
     local entries = {}
     local blockToId = {}
     local idc = 0
+
     for _, m in ipairs(folder:GetChildren()) do
         if m:IsA("Model") and m:FindFirstChild("PPart") then
             idc = idc + 1
@@ -377,6 +1155,7 @@ local function readBuild(plrName)
                 bools, nums = readPropsOf(m)
                 readMechData(m, pp, bools, nums)
             end
+
             local secCF = nil
             if TWO_PART[m.Name] then
                 local bestD = -1
@@ -421,12 +1200,14 @@ local function readBuild(plrName)
             })
         end
     end
+
     table.sort(entries, function(a, b)
         local at = TWO_PART[a.name] and 1 or 0
         local bt = TWO_PART[b.name] and 1 or 0
         if at ~= bt then return at < bt end
         return a.cf.Position.Y < b.cf.Position.Y
     end)
+
     if State.copyMech then
         for _, ctrl in ipairs(folder:GetChildren()) do
             if ctrl:IsA("Model") and ctrl:FindFirstChild("PPart")
@@ -478,6 +1259,7 @@ local function readBuild(plrName)
             end
         end
     end
+
     return entries
 end
 
@@ -514,14 +1296,12 @@ local function placeOne(entry, myZone, relOf, owned, useName)
     local amt = math.max(1, getBlockAmount(bName, owned))
     local target = relOf(entry.cf)
     entry.targetCF = target
-    local rel = zoneCFOfZone(myZone):ToObjectSpace(target)
+    local rel = myZone.CFrame:ToObjectSpace(target)
     local bt = getTool("BuildingTool")
     local placeRF = bt and bt:FindFirstChild("RF")
-    if not placeRF then
-        warnOnce("norf", "[DUPE] BuildingTool с RF не найден — возьми его в руки")
-        return nil
-    end
+    if not placeRF then return nil end
     local anchored = entry.anchored
+
     local secTarget = nil
     if entry.secCF then
         secTarget = relOf(entry.secCF)
@@ -533,26 +1313,19 @@ local function placeOne(entry, myZone, relOf, owned, useName)
             placeRF:InvokeServer(bName, amt, myZone, rel, anchored, target, false)
         end
     end)
-    if not ok then
-        warnOnce("invfail", "[DUPE] InvokeServer вернул ошибку")
-        return nil
-    end
-    local b = findNewBlock(State.seen, 0.45)
-    if not b then
-        warnOnce("notplaced", "[DUPE] Первый блок не встал: " .. bName)
-    end
-    return b
+    if not ok then return nil end
+    return findNewBlock(State.seen, 0.45)
 end
 
 local function phasePlace(entries, myZone, theirZone)
     local base = zoneCFOfZone(myZone)
     local src = zoneCFOfZone(theirZone)
     local function relOf(cf) return base * src:ToObjectSpace(cf) end
-    warn("[DUPE] zone=" .. myZone:GetFullName() .. " | src=" .. theirZone:GetFullName())
     local owned = getOwned()
     local fallbackName = State.replaceBlocks and bestOwnedBlock(owned) or nil
     local failed = {}
     local placed = 0
+
     for i, entry in ipairs(entries) do
         if State.stopBuild then break end
         if placed >= MAX_BLOCKS then break end
@@ -570,14 +1343,10 @@ local function phasePlace(entries, myZone, theirZone)
                 end
             end
         end
-        if not entry.placed then
-            table.insert(failed, entry)
-            if #failed == 1 then
-                warn("[DUPE] НЕ ВСТАЛ первый блок: " .. entry.name .. " — статус внизу покажет прогресс")
-            end
-        end
+        if not entry.placed then table.insert(failed, entry) end
         task.wait(State.blockDelay)
     end
+
     if not State.stopBuild and #failed > 0 then
         setStatus("Достройка: " .. #failed .. " блоков")
         local still = {}
@@ -594,6 +1363,7 @@ local function phasePlace(entries, myZone, theirZone)
         end
         failed = still
     end
+
     return placed, failed
 end
 
@@ -720,6 +1490,7 @@ local function phaseProps(entries)
     local propRF = prTool and (prTool:FindFirstChild("SetPropertieRF") or prTool:FindFirstChild("RF"))
     if not propRF then return 0 end
     local n = 0
+
     local tGroups, tOrder = {}, {}
     for _, entry in ipairs(entries) do
         local b = entry.placed
@@ -750,11 +1521,13 @@ local function phaseProps(entries)
             applyTransparency(propRF, entry.placed, entry.transparency)
         end
     end
+
     for _, entry in ipairs(entries) do
         if State.stopBuild then break end
         local b = entry.placed
         if b and b:FindFirstChild("PPart") then
             for propName, val in pairs(entry.nums) do
+
                 local rname = NUM_PROP_REMOTE[propName] or propName
                 if propName == "Speed" then
                     if entry.name == "Piston" then rname = "Piston speed" end
@@ -762,6 +1535,7 @@ local function phaseProps(entries)
                     if entry.name == "JetTurbine" then rname = "Jet speed" end
                 end
                 local sval = tostring(val)
+
                 if rname == "Servo torque" or rname == "Wheel torque" then
                     local tv = tonumber(val) or 0
                     if tv > 1000 then sval = tostring(tv / 1000000) end
@@ -770,6 +1544,7 @@ local function phaseProps(entries)
                     propRF:InvokeServer(rname, { b }, sval)
                 end)
                 n = n + 1
+
                 task.wait(0.08)
                 local got = readNumValue(b, propName)
                 if got ~= nil and math.abs(tonumber(got) - tonumber(val)) > 0.001 then
@@ -791,6 +1566,7 @@ local function phaseProps(entries)
                     end)
                     n = n + 1
                     task.wait(0.08)
+
                     local cur2 = nil
                     pcall(function()
                         local pv2 = b:FindFirstChild(propName) or b:FindFirstChild(propName, true)
@@ -836,6 +1612,7 @@ local function phaseCollision(entries)
     local prTool = getTool("PropertiesTool")
     local propRF = prTool and (prTool:FindFirstChild("SetPropertieRF") or prTool:FindFirstChild("RF"))
     if not propRF then return 0 end
+
     local ccOff, ccOn = {}, {}
     for _, entry in ipairs(entries) do
         local b = entry.placed
@@ -864,12 +1641,14 @@ local function phaseCollision(entries)
         end
     end
     if n == 0 then return 0 end
+
     for _, entry in ipairs(entries) do
         local b = entry.placed
         if b and TWO_PART[entry.name] and b:FindFirstChild("PPart") then
             setOtherPartsCC(b, entry.cancollide and true or false)
         end
     end
+
     task.wait(0.2)
     for _, entry in ipairs(entries) do
         if State.stopBuild then break end
@@ -972,6 +1751,42 @@ local function phaseActivate(entries)
     return n
 end
 
+local function planMissing(entries)
+    local owned = getOwned()
+    local needed = {}
+    for _, e in ipairs(entries) do needed[e.name] = (needed[e.name] or 0) + 1 end
+    local missing = {}
+    for name, cnt in pairs(needed) do
+        local have = getBlockAmount(name, owned)
+        if have < cnt then
+            missing[name] = cnt - have
+        end
+    end
+    return owned, missing
+end
+
+local function phaseBuy(missing)
+    if not State.buyMissing or next(missing) == nil then return {} end
+    local still = {}
+    local i = 0
+    local total = 0
+    for _ in pairs(missing) do total = total + 1 end
+    for name, cnt in pairs(missing) do
+        i = i + 1
+        if State.stopBuild then break end
+        setStatus("Покупаю " .. name .. " x" .. cnt .. " (" .. i .. "/" .. total .. ")")
+        local before = getBlockAmount(name)
+        if before < cnt then
+            buyBlock(name, cnt - before)
+        end
+        if getBlockAmount(name) < cnt then
+            still[name] = cnt
+        end
+        task.wait(0.2)
+    end
+    return still
+end
+
 local function clearZone()
     local f = ownBlocksFolder()
     if not f then return 0 end
@@ -992,1067 +1807,460 @@ local function clearZone()
     return n
 end
 
-local function computeMissing(ana)
+local function listBuilders()
     local list = {}
-    local counts = ana and ana.counts or {}
-    for name, need in pairs(counts) do
-        local have = getRealBlockCount(name)
-        if have < need then
-            list[#list + 1] = { name = name, need = need, have = have, missing = need - have }
+    local counts = {}
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr ~= player then
+            local f = blocksFolderOf(plr.Name)
+            local n = f and #f:GetChildren() or 0
+            if n > 0 then
+                table.insert(list, plr.Name)
+                counts[plr.Name] = n
+            end
         end
     end
-    table.sort(list, function(a, b)
-        return a.missing > b.missing
-    end)
+    table.sort(list, function(a, b) return counts[a] > counts[b] end)
     return list
 end
 
-local function analyzeBuild(plrName)
-    local entries = readBuild(plrName)
-    if not entries then
-        return nil
-    end
-    local counts = {}
-    local mechCount = 0
-    local minX, minY, minZ = math.huge, math.huge, math.huge
-    local maxX, maxY, maxZ = -math.huge, -math.huge, -math.huge
-    for _, e in ipairs(entries) do
-        e.worldCF = e.cf
-        counts[e.name] = (counts[e.name] or 0) + 1
-        if CONTROLLER_NAMES[e.name] or isSeatController(e.model) then
-            mechCount = mechCount + 1
-        end
-        local p = e.cf.Position
-        local sx, sy, sz = p.X + e.size.X / 2, p.Y + e.size.Y / 2, p.Z + e.size.Z / 2
-        local ex, ey, ez = p.X - e.size.X / 2, p.Y - e.size.Y / 2, p.Z - e.size.Z / 2
-        if sx > maxX then maxX = sx end
-        if sy > maxY then maxY = sy end
-        if sz > maxZ then maxZ = sz end
-        if ex < minX then minX = ex end
-        if ey < minY then minY = ey end
-        if ez < minZ then minZ = ez end
-    end
-    local sizeText = "0x0x0"
-    if #entries > 0 then
-        sizeText = string.format("%.0fx%.0fx%.0f", maxX - minX, maxY - minY, maxZ - minZ)
-    end
-    return {
-        flat = entries,
-        counts = counts,
-        mechCount = mechCount,
-        sizeText = sizeText,
-    }
-end
-
-local function copyBuildMain(plrName, okMsg)
+local function copyBuild(plrName)
+    if State.building then return end
     local plr = Players:FindFirstChild(plrName)
-    if not plr then
-        setStatus("Игрок вышел — сделай АНАЛИЗ заново")
-        return
-    end
-    local myZone = zoneOf(LocalPlayer)
     local theirZone = zoneOf(plr)
+    local myZone = zoneOf(player)
     if not myZone then
-        setStatus("Не нашёл свою зону!")
+        setStatus("Не нашёл свою зону!", THEME.Danger)
         return
     end
     if not theirZone then
-        setStatus("Не нашёл зону " .. plrName)
+        setStatus("Не нашёл зону " .. plrName, THEME.Danger)
         return
     end
+
     State.building = true
     State.stopBuild = false
     State.seen = snapshotOwn()
-    setStatus("Читаю постройку " .. plrName .. "...")
-    local ok, entries = pcall(readBuild, plrName)
-    if not ok or not entries or #entries == 0 then
-        setStatus("У " .. plrName .. " нет блоков")
-        State.building = false
-        return
-    end
-    setStatus("Прочитал " .. #entries .. " блоков")
-    local counts = {}
-    for _, e in ipairs(entries) do
-        counts[e.name] = (counts[e.name] or 0) + 1
-    end
-    State.missing = computeMissing({ counts = counts })
-    if #State.missing > 0 then
-        setStatus("Не хватает " .. #State.missing .. " видов — докупи зелёными кнопками, ставлю что есть (блоки в твоей зоне тоже считаются занятыми)")
-    end
-    local placed, failed = phasePlace(entries, myZone, theirZone)
-    setStatus("Поставлено " .. placed .. "/" .. #entries)
-    if State.stopBuild then
-        setStatus("Остановлено. Поставлено " .. placed)
-        State.building = false
-        return
-    end
-    setStatus("Масштаб...")
-    phaseScale(entries)
-    setStatus("Краска...")
-    phasePaint(entries)
-    setStatus("Свойства...")
-    phaseProps(entries)
-    setStatus("Коллизия...")
-    phaseCollision(entries)
-    setStatus("Якоря верёвок...")
-    fixTwoPartAnchors(entries)
-    setStatus("Механизмы...")
-    local nb = phaseBinds(entries)
-    setStatus("Биндов: " .. nb)
-    phaseActivate(entries)
-    local leftN = 0
-    for _ in pairs(failed or {}) do
-        leftN = leftN + 1
-    end
-    if leftN > 0 then
-        setStatus("Готово. Блоков не встало: " .. leftN)
-    else
-        setStatus((okMsg or "ГОТОВО") .. " Поставлено " .. placed .. " блоков")
-    end
-    State.building = false
-end
-
-local function new(class, props, parent)
-    local ok, inst = pcall(function()
-        local i = Instance.new(class)
-        for k, v in pairs(props) do
-            i[k] = v
-        end
-        i.Parent = parent
-        return i
-    end)
-    if ok then
-        return inst
-    end
-    return nil
-end
-
-local function corner(r, parent)
-    new("UICorner", { CornerRadius = UDim.new(0, r) }, parent)
-end
-
-local gui = new("ScreenGui", {
-    Name = "BABFT_DUPE_GUI",
-    ResetOnSpawn = false,
-    IgnoreGuiInset = true,
-    ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
-}, (gethui and gethui()) or game:GetService("CoreGui"))
-State.gui = gui
-
-local function getScreenSize()
-    local s = Vector2.new(1280, 720)
-    pcall(function()
-        local vp = Workspace.CurrentCamera and Workspace.CurrentCamera.ViewportSize
-        if vp then s = Vector2.new(vp.X, vp.Y) end
-    end)
-    return s
-end
-
-local function dragify(frame, holder)
-    holder = holder or frame
-    local dragging = false
-    local moved = false
-    local accX, accY = 0, 0
-    holder.InputBegan:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-            dragging = true
-            moved = false
-            accX, accY = 0, 0
-        end
-    end)
-    UserInput.InputChanged:Connect(function(input)
-        if not dragging then return end
-        if input.UserInputType ~= Enum.UserInputType.MouseMovement and input.UserInputType ~= Enum.UserInputType.Touch then return end
-        accX = accX + input.Delta.X
-        accY = accY + input.Delta.Y
-        if math.abs(accX) + math.abs(accY) > 8 then moved = true end
-        local vp = gui.AbsoluteSize
-        if vp.X < 2 or vp.Y < 2 then vp = getScreenSize() end
-        local inset = 0
-        pcall(function() inset = GuiService:GetGuiInset().Y end)
-        local nx = math.clamp(frame.AbsolutePosition.X + input.Delta.X, 0, math.max(0, vp.X - frame.AbsoluteSize.X))
-        local ny = math.clamp(frame.AbsolutePosition.Y + input.Delta.Y, inset, math.max(0, vp.Y - frame.AbsoluteSize.Y))
-        frame.Position = UDim2.new(0, nx, 0, ny)
-    end)
-    UserInput.InputEnded:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-            dragging = false
-        end
-    end)
-    return { moved = function() return moved end }
-end
-
-local openBtn = new("TextButton", {
-    Name = "OpenBtn",
-    Size = UDim2.new(0, 44, 0, 44),
-    Position = UDim2.new(0, 12, 0.35, 0),
-    BackgroundColor3 = Color3.fromRGB(12, 12, 14),
-    Text = "🌊",
-    TextColor3 = THEME.Accent,
-    Font = THEME.FontBold,
-    TextSize = 20,
-    AutoButtonColor = true,
-    ZIndex = 5,
-}, gui)
-corner(10, openBtn)
-new("UIStroke", { Color = THEME.Accent, Transparency = 0.25, Thickness = 1.5 }, openBtn)
-new("UIGradient", {
-    Color = ColorSequence.new(Color3.fromRGB(214, 128, 28), Color3.fromRGB(60, 34, 8)),
-    Rotation = 90,
-}, openBtn)
-local openDrag = dragify(openBtn, openBtn)
-
-local scr0 = getScreenSize()
-local WIN_W = math.min(560, math.floor(scr0.X * 0.94))
-local WIN_H = math.min(540, math.floor(scr0.Y * 0.85))
-if WIN_W < 320 then WIN_W = 320 end
-if WIN_H < 340 then WIN_H = 340 end
-
-local win = new("Frame", {
-    Name = "MainWindow",
-    Size = UDim2.new(0, WIN_W, 0, WIN_H),
-    Position = UDim2.new(0.5, -WIN_W / 2, 0.5, -WIN_H / 2),
-    BackgroundColor3 = Color3.fromRGB(10, 10, 12),
-    BorderSizePixel = 0,
-    ClipsDescendants = true,
-    Active = true,
-    Visible = true,
-    ZIndex = 2,
-}, gui)
-corner(12, win)
-new("UIStroke", { Color = THEME.Accent, Transparency = 0.2, Thickness = 1.5 }, win)
-
-local topBar = new("Frame", {
-    Size = UDim2.new(1, 0, 0, 36),
-    BackgroundColor3 = Color3.fromRGB(18, 18, 20),
-    BorderSizePixel = 0,
-    ZIndex = 3,
-}, win)
-corner(12, topBar)
-new("Frame", {
-    Size = UDim2.new(1, 0, 0, 12),
-    Position = UDim2.new(0, 0, 1, -12),
-    BackgroundColor3 = Color3.fromRGB(18, 18, 20),
-    BorderSizePixel = 0,
-    ZIndex = 3,
-}, topBar)
-new("Frame", {
-    Size = UDim2.new(1, -20, 0, 2),
-    Position = UDim2.new(0, 10, 1, -3),
-    BackgroundColor3 = THEME.Accent,
-    BackgroundTransparency = 0.35,
-    BorderSizePixel = 0,
-    ZIndex = 4,
-}, topBar)
-new("TextLabel", {
-    Size = UDim2.new(0, 22, 1, 0),
-    Position = UDim2.new(0, 10, 0, 0),
-    BackgroundTransparency = 1,
-    Text = "🌊",
-    TextSize = 15,
-    TextColor3 = THEME.Text,
-    Font = THEME.FontBold,
-    TextXAlignment = Enum.TextXAlignment.Left,
-    ZIndex = 4,
-}, topBar)
-new("TextLabel", {
-    Size = UDim2.new(1, -230, 1, 0),
-    Position = UDim2.new(0, 34, 0, 0),
-    BackgroundTransparency = 1,
-    Text = "BABFT DUPE + BUILD",
-    TextColor3 = THEME.Accent,
-    Font = THEME.FontBold,
-    TextSize = 13,
-    TextXAlignment = Enum.TextXAlignment.Left,
-    TextTruncate = Enum.TextTruncate.AtEnd,
-    ZIndex = 4,
-}, topBar)
-local goldLbl = new("TextLabel", {
-    Size = UDim2.new(0, 90, 1, 0),
-    Position = UDim2.new(1, -140, 0, 0),
-    BackgroundTransparency = 1,
-    Text = "💰 -",
-    TextColor3 = Color3.fromRGB(255, 200, 70),
-    Font = THEME.FontBold,
-    TextSize = 11,
-    TextXAlignment = Enum.TextXAlignment.Right,
-    ZIndex = 4,
-}, topBar)
-local minBtn = new("TextButton", {
-    Size = UDim2.new(0, 26, 0, 24),
-    Position = UDim2.new(1, -54, 0, 6),
-    BackgroundColor3 = THEME.CardLine,
-    Text = "—",
-    TextColor3 = THEME.Text,
-    Font = THEME.FontBold,
-    TextSize = 13,
-    ZIndex = 4,
-}, topBar)
-corner(7, minBtn)
-local closeBtn = new("TextButton", {
-    Size = UDim2.new(0, 26, 0, 24),
-    Position = UDim2.new(1, -30, 0, 6),
-    BackgroundColor3 = THEME.Bad,
-    Text = "X",
-    TextColor3 = THEME.Text,
-    Font = THEME.FontBold,
-    TextSize = 12,
-    ZIndex = 4,
-}, topBar)
-corner(7, closeBtn)
-closeBtn.MouseButton1Click:Connect(function()
-    win.Visible = false
-end)
-dragify(win, topBar)
-
-trackConn(UserInput.InputBegan:Connect(function(input, gp)
-    if not gp and input.KeyCode == Enum.KeyCode.RightShift then
-        win.Visible = not win.Visible
-    end
-end))
-
-openBtn.MouseButton1Click:Connect(function()
-    if openDrag.moved() then return end
-    win.Visible = not win.Visible
-end)
-
-local sidebar = new("Frame", {
-    Size = UDim2.new(0, 76, 1, -36),
-    Position = UDim2.new(0, 0, 0, 36),
-    BackgroundTransparency = 1,
-    ZIndex = 3,
-}, win)
-new("Frame", {
-    Size = UDim2.new(0, 1, 1, -20),
-    Position = UDim2.new(0, 78, 0, 10),
-    BackgroundColor3 = THEME.Accent,
-    BackgroundTransparency = 0.55,
-    BorderSizePixel = 0,
-    ZIndex = 3,
-}, win)
-new("UIListLayout", { Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder, HorizontalAlignment = Enum.HorizontalAlignment.Center }, sidebar)
-new("UIPadding", { PaddingTop = UDim.new(0, 10) }, sidebar)
-
-local content = new("Frame", {
-    Size = UDim2.new(1, -92, 1, -48),
-    Position = UDim2.new(0, 86, 0, 40),
-    BackgroundTransparency = 1,
-    ZIndex = 3,
-}, win)
-
-local pageAnalyze = new("Frame", { Size = UDim2.new(1, 0, 1, -32), BackgroundTransparency = 1, ZIndex = 3 }, content)
-local pageDupe = new("Frame", { Size = UDim2.new(1, 0, 1, -32), BackgroundTransparency = 1, Visible = false, ZIndex = 3 }, content)
-local pageBuild = new("Frame", { Size = UDim2.new(1, 0, 1, -32), BackgroundTransparency = 1, Visible = false, ZIndex = 3 }, content)
-
-local statusLbl = new("TextLabel", {
-    Size = UDim2.new(1, 0, 0, 26),
-    Position = UDim2.new(0, 0, 1, -26),
-    BackgroundColor3 = THEME.Card,
-    Text = "Готов",
-    TextColor3 = THEME.Text,
-    Font = THEME.Font,
-    TextSize = 11,
-    TextWrapped = true,
-    ClipsDescendants = true,
-    ZIndex = 4,
-}, content)
-corner(8, statusLbl)
-
-local selFrame = new("Frame", {
-    Size = UDim2.new(1, 0, 0, 32),
-    BackgroundColor3 = THEME.Card,
-    ZIndex = 4,
-}, pageAnalyze)
-corner(8, selFrame)
-local selectedPlr = nil
-local selBtn = new("TextButton", {
-    Size = UDim2.new(1, -112, 1, -8),
-    Position = UDim2.new(0, 6, 0, 4),
-    BackgroundTransparency = 1,
-    Text = "Выбери игрока...",
-    TextColor3 = THEME.Dim,
-    Font = THEME.Font,
-    TextSize = 12,
-    TextXAlignment = Enum.TextXAlignment.Left,
-    TextTruncate = Enum.TextTruncate.AtEnd,
-    ZIndex = 5,
-}, selFrame)
-local dropList = new("ScrollingFrame", {
-    Size = UDim2.new(1, 0, 0, 0),
-    Position = UDim2.new(0, 0, 0, 36),
-    BackgroundColor3 = THEME.Card,
-    BorderSizePixel = 0,
-    ScrollBarThickness = 6,
-    ScrollBarImageColor3 = THEME.Accent,
-    CanvasSize = UDim2.new(0, 0, 0, 0),
-    AutomaticCanvasSize = Enum.AutomaticSize.Y,
-    Visible = false,
-    ZIndex = 6,
-}, selFrame)
-corner(8, dropList)
-new("UIListLayout", { Padding = UDim.new(0, 3), SortOrder = Enum.SortOrder.LayoutOrder }, dropList)
-local dropOpen = false
-local function refreshDrop()
-    for _, c in ipairs(dropList:GetChildren()) do
-        if c:IsA("TextButton") then
-            c:Destroy()
-        end
-    end
-    local players = Players:GetPlayers()
-    for _, p in ipairs(players) do
-        if p ~= LocalPlayer then
-            local row = new("TextButton", {
-                Size = UDim2.new(1, -6, 0, 26),
-                BackgroundColor3 = THEME.Main,
-                Text = "     " .. p.Name,
-                TextColor3 = THEME.Text,
-                Font = THEME.Font,
-                TextSize = 12,
-                TextXAlignment = Enum.TextXAlignment.Left,
-                ZIndex = 22,
-                LayoutOrder = #dropList:GetChildren(),
-            }, dropList)
-            corner(6, row)
-            new("Frame", {
-                Size = UDim2.new(0, 8, 0, 8),
-                Position = UDim2.new(0, 8, 0.5, -4),
-                BackgroundColor3 = p.TeamColor.Color,
-                BorderSizePixel = 0,
-                ZIndex = 23,
-            }, row)
-            row.MouseButton1Click:Connect(function()
-                selectedPlr = p
-                selBtn.Text = p.Name
-                selBtn.TextColor3 = THEME.Text
-                dropList.Visible = false
-                dropOpen = false
-                selFrame.ZIndex = 4
-                dropList.ZIndex = 6
-                selFrame.Size = UDim2.new(1, 0, 0, 32)
-            end)
-        end
-    end
-end
-selBtn.MouseButton1Click:Connect(function()
-    dropOpen = not dropOpen
-    if dropOpen then
-        refreshDrop()
-        local rows = #Players:GetPlayers() - 1
-        local h = math.min(rows * 29 + 8, 190)
-        selFrame.ZIndex = 20
-        dropList.ZIndex = 21
-        dropList.Visible = true
-        dropList.Size = UDim2.new(1, 0, 0, h)
-        selFrame.Size = UDim2.new(1, 0, 0, 32 + h + 4)
-    else
-        dropList.Visible = false
-        selFrame.ZIndex = 4
-        dropList.ZIndex = 6
-        selFrame.Size = UDim2.new(1, 0, 0, 32)
-    end
-end)
-trackConn(Players.PlayerAdded:Connect(function()
-    if dropOpen then
-        refreshDrop()
-    end
-end))
-trackConn(Players.PlayerRemoving:Connect(function(p)
-    if selectedPlr == p then
-        selectedPlr = nil
-        selBtn.Text = "Выбери игрока..."
-        selBtn.TextColor3 = THEME.Dim
-    end
-end))
-
-local analyzeBtn = new("TextButton", {
-    Size = UDim2.new(0, 96, 1, -8),
-    Position = UDim2.new(1, -100, 0, 4),
-    BackgroundColor3 = THEME.Accent,
-    Text = "АНАЛИЗ",
-    TextColor3 = Color3.fromRGB(20, 20, 20),
-    Font = THEME.FontBold,
-    TextSize = 12,
-    ZIndex = 5,
-}, selFrame)
-corner(8, analyzeBtn)
-
-local contentH = WIN_H - 48 - 32
-local vwH = math.clamp(math.floor(contentH * 0.48), 170, math.max(170, contentH - 180))
-local view3D = new("ViewportFrame", {
-    Size = UDim2.new(1, 0, 0, vwH),
-    Position = UDim2.new(0, 0, 0, 38),
-    BackgroundColor3 = Color3.fromRGB(8, 8, 10),
-    BorderSizePixel = 0,
-    Ambient = Color3.fromRGB(170, 170, 170),
-    LightColor = Color3.fromRGB(255, 255, 255),
-    ZIndex = 4,
-}, pageAnalyze)
-corner(10, view3D)
-new("UIStroke", { Color = THEME.Accent, Transparency = 0.6, Thickness = 1 }, view3D)
-new("TextLabel", {
-    Size = UDim2.new(0, 130, 0, 14),
-    Position = UDim2.new(0, 6, 1, -16),
-    BackgroundTransparency = 1,
-    Text = "тяни пальцем — крутить",
-    TextColor3 = THEME.Dim,
-    Font = THEME.Font,
-    TextSize = 9,
-    TextXAlignment = Enum.TextXAlignment.Left,
-    ZIndex = 6,
-}, view3D)
-local worldModel = new("WorldModel", {}, view3D)
-local vcam = new("Camera", {}, view3D)
-view3D.CurrentCamera = vcam
-vcam.CameraType = Enum.CameraType.Scriptable
-
-local yaw, pitch, dist = 0.7, -0.45, 30
-local vdrag = false
-local render3D, clear3D
-local lastAna, lastAnaName = nil, nil
-
-view3D.InputBegan:Connect(function(i)
-    if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
-        vdrag = true
-    end
-end)
-view3D.InputChanged:Connect(function(i)
-    if not vdrag then return end
-    if i.UserInputType ~= Enum.UserInputType.MouseMovement and i.UserInputType ~= Enum.UserInputType.Touch then return end
-    yaw = yaw + i.Delta.X * 0.02
-    pitch = math.clamp(pitch + i.Delta.Y * 0.02, -1.4, 0.4)
-end)
-trackConn(UserInput.InputEnded:Connect(function(i)
-    if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
-        vdrag = false
-    end
-end))
-
-clear3D = function()
-    for _, c in ipairs(worldModel:GetChildren()) do
-        pcall(function() c:Destroy() end)
-    end
-end
-
-render3D = function(plrName, ana)
-    clear3D()
-    lastAna, lastAnaName = ana, plrName
-    if not ana or #ana.flat == 0 then return end
-    local minX, minY, minZ = math.huge, math.huge, math.huge
-    local maxX, maxY, maxZ = -math.huge, -math.huge, -math.huge
-    for _, e in ipairs(ana.flat) do
-        local p = e.worldCF.Position
-        local sx, sy, sz = p.X + e.size.X / 2, p.Y + e.size.Y / 2, p.Z + e.size.Z / 2
-        local ex, ey, ez = p.X - e.size.X / 2, p.Y - e.size.Y / 2, p.Z - e.size.Z / 2
-        if sx > maxX then maxX = sx end
-        if sy > maxY then maxY = sy end
-        if sz > maxZ then maxZ = sz end
-        if ex < minX then minX = ex end
-        if ey < minY then minY = ey end
-        if ez < minZ then minZ = ez end
-    end
-    local center = Vector3.new((minX + maxX) / 2, (minY + maxY) / 2, (minZ + maxZ) / 2)
-    local diag = Vector3.new(maxX - minX, maxY - minY, maxZ - minZ).Magnitude
-    dist = math.max(diag, 2) / math.tan(math.rad(30)) * 0.56 + 2
-    local n = 0
-    for _, e in ipairs(ana.flat) do
-        n = n + 1
-        if n > 400 then break end
-        local cf = e.worldCF
-        local pos = cf.Position - center
-        local part = Instance.new("Part")
-        part.Anchored = true
-        part.CanCollide = false
-        part.CastShadow = false
-        part.Size = e.size
-        part.Color = e.color
-        part.Transparency = e.transparency
-        part.CFrame = CFrame.new(pos) * (cf - cf.Position)
-        pcall(function() part.Parent = worldModel end)
-    end
-end
-
-trackConn(RunService.RenderStepped:Connect(function(dt)
-    if not pageAnalyze.Visible or not win.Visible then return end
-    if not vdrag then yaw = yaw + dt * 0.7 end
-    pcall(function()
-        vcam.CFrame = CFrame.fromEulerAnglesYXZ(pitch, yaw, 0) * CFrame.new(0, 0, dist)
-    end)
-end))
-
-local dupeBtn = new("TextButton", {
-    Size = UDim2.new(1, 0, 0, 30),
-    Position = UDim2.new(0, 0, 0, 38 + vwH + 6),
-    BackgroundColor3 = THEME.Accent,
-    Text = "КОПИРОВАТЬ БИЛД",
-    TextColor3 = Color3.fromRGB(20, 20, 20),
-    Font = THEME.FontBold,
-    TextSize = 12,
-    ZIndex = 4,
-}, pageAnalyze)
-corner(8, dupeBtn)
-
-local statLbl = new("TextLabel", {
-    Size = UDim2.new(1, 0, 0, 26),
-    Position = UDim2.new(0, 0, 0, 38 + vwH + 40),
-    BackgroundTransparency = 1,
-    Text = "Нажми АНАЛИЗ, выбрав игрока",
-    TextColor3 = THEME.Dim,
-    Font = THEME.Font,
-    TextSize = 10,
-    TextWrapped = true,
-    TextXAlignment = Enum.TextXAlignment.Left,
-    ZIndex = 4,
-}, pageAnalyze)
-
-local missList = new("ScrollingFrame", {
-    Size = UDim2.new(1, 0, 1, -(38 + vwH + 70)),
-    Position = UDim2.new(0, 0, 0, 38 + vwH + 70),
-    BackgroundColor3 = THEME.Main,
-    BorderSizePixel = 0,
-    ScrollBarThickness = 3,
-    ScrollBarImageColor3 = THEME.Accent,
-    CanvasSize = UDim2.new(0, 0, 0, 0),
-    AutomaticCanvasSize = Enum.AutomaticSize.Y,
-    ZIndex = 4,
-}, pageAnalyze)
-corner(8, missList)
-new("UIListLayout", { Padding = UDim.new(0, 3), SortOrder = Enum.SortOrder.LayoutOrder }, missList)
-
-local unitPrice = {}
-local rebuildMissing, buyMissingOne
-local function getGold()
-    local dv = LocalPlayer:FindFirstChild("Data")
-    if dv then
-        local g = dv:FindFirstChild("Gold")
-        if g then return g.Value end
-    end
-    return 0
-end
-local function countOf(name)
-    return getRealBlockCount(name)
-end
-local function updateGold()
-    goldLbl.Text = "💰 " .. tostring(getGold())
-end
-local goldVal = LocalPlayer:FindFirstChild("Data")
-goldVal = goldVal and goldVal:FindFirstChild("Gold")
-if goldVal then
-    trackConn(goldVal.Changed:Connect(function(v)
-        goldLbl.Text = "💰 " .. tostring(v)
-    end))
-end
-updateGold()
-
-function rebuildMissing()
-    for _, c in ipairs(missList:GetChildren()) do
-        if c:IsA("TextButton") or c:IsA("TextLabel") or c:IsA("Frame") then
-            c:Destroy()
-        end
-    end
-    local ord = 0
-    if #State.missing > 0 then
-        ord = ord + 1
-        new("TextLabel", {
-            Size = UDim2.new(1, -6, 0, 20),
-            BackgroundTransparency = 1,
-            Text = "НЕ ХВАТАЕТ (" .. #State.missing .. "):",
-            TextColor3 = THEME.Accent,
-            Font = THEME.FontBold,
-            TextSize = 11,
-            TextXAlignment = Enum.TextXAlignment.Left,
-            LayoutOrder = 0,
-            ZIndex = 5,
-        }, missList)
-    end
-    for i, m in ipairs(State.missing) do
-        ord = ord + 1
-        local row = new("Frame", {
-            Size = UDim2.new(1, -6, 0, 30),
-            BackgroundColor3 = THEME.Card,
-            LayoutOrder = ord,
-            ZIndex = 5,
-        }, missList)
-        corner(6, row)
-        new("TextLabel", {
-            Size = UDim2.new(0.42, 0, 1, 0),
-            Position = UDim2.new(0, 8, 0, 0),
-            BackgroundTransparency = 1,
-            Text = m.name .. (m.have == 0 and " (0)" or ""),
-            TextColor3 = m.have == 0 and THEME.Bad or THEME.Text,
-            Font = THEME.Font,
-            TextSize = 11,
-            TextXAlignment = Enum.TextXAlignment.Left,
-            TextTruncate = Enum.TextTruncate.AtEnd,
-            ZIndex = 6,
-        }, row)
-        local unit = unitPrice[m.name]
-        local costText = "?"
-        if unit then costText = tostring(math.ceil(unit * m.missing)) .. "g" end
-        new("TextLabel", {
-            Size = UDim2.new(0.32, -10, 1, 0),
-            Position = UDim2.new(0.42, 0, 0, 0),
-            BackgroundTransparency = 1,
-            Text = m.have .. "/" .. m.need .. " -" .. m.missing .. "  " .. costText,
-            TextColor3 = THEME.Dim,
-            Font = THEME.Font,
-            TextSize = 10,
-            TextXAlignment = Enum.TextXAlignment.Right,
-            TextTruncate = Enum.TextTruncate.AtEnd,
-            ZIndex = 6,
-        }, row)
-        local buyB = new("TextButton", {
-            Size = UDim2.new(0, 62, 0, 20),
-            Position = UDim2.new(1, -66, 0.5, -10),
-            BackgroundColor3 = THEME.Good,
-            Text = "Докупить",
-            TextColor3 = Color3.fromRGB(12, 24, 12),
-            Font = THEME.FontBold,
-            TextSize = 10,
-            ZIndex = 7,
-        }, row)
-        corner(6, buyB)
-        buyB.MouseButton1Click:Connect(function()
-            if State.busy then return end
-            State.busy = true
-            State.stopBuild = false
-            task.spawn(function()
-                local ok, err = pcall(buyMissingOne, m)
-                if not ok then
-                    setStatus("Ошибка покупки: " .. tostring(err))
-                end
-                State.busy = false
-            end)
-        end)
-    end
-    if State.analysis and next(State.analysis.counts) then
-        ord = ord + 1
-        new("TextLabel", {
-            Size = UDim2.new(1, -6, 0, 20),
-            BackgroundTransparency = 1,
-            Text = "В ПОСТРОЙКЕ:",
-            TextColor3 = THEME.Accent,
-            Font = THEME.FontBold,
-            TextSize = 11,
-            TextXAlignment = Enum.TextXAlignment.Left,
-            LayoutOrder = 1000,
-            ZIndex = 5,
-        }, missList)
-        local arr = {}
-        for name, cnt in pairs(State.analysis.counts) do
-            arr[#arr + 1] = { name = name, n = cnt }
-        end
-        table.sort(arr, function(a, b) return a.n > b.n end)
-        for i, e in ipairs(arr) do
-            ord = ord + 1
-            local row = new("Frame", {
-                Size = UDim2.new(1, -6, 0, 22),
-                BackgroundColor3 = THEME.Card,
-                BackgroundTransparency = 0.4,
-                LayoutOrder = 1000 + i,
-                ZIndex = 5,
-            }, missList)
-            corner(6, row)
-            new("TextLabel", {
-                Size = UDim2.new(0.7, 0, 1, 0),
-                Position = UDim2.new(0, 8, 0, 0),
-                BackgroundTransparency = 1,
-                Text = e.name,
-                TextColor3 = THEME.Text,
-                Font = THEME.Font,
-                TextSize = 10,
-                TextXAlignment = Enum.TextXAlignment.Left,
-                TextTruncate = Enum.TextTruncate.AtEnd,
-                ZIndex = 6,
-            }, row)
-            new("TextLabel", {
-                Size = UDim2.new(0.25, -6, 1, 0),
-                Position = UDim2.new(0.75, 0, 0, 0),
-                BackgroundTransparency = 1,
-                Text = "x" .. e.n,
-                TextColor3 = THEME.Accent,
-                Font = THEME.FontBold,
-                TextSize = 10,
-                TextXAlignment = Enum.TextXAlignment.Right,
-                ZIndex = 6,
-            }, row)
-        end
-    end
-end
-
-function buyMissingOne(m)
-    if not m or m.missing <= 0 then return end
-    local goldBefore = getGold()
-    setStatus("Покупаю " .. m.name .. " x" .. m.missing .. "...")
-    local ok = pcall(function()
-        Workspace.ItemBoughtFromShop:InvokeServer(m.name, m.missing)
-    end)
-    task.wait(0.35)
-    local goldAfter = getGold()
-    local newHave = countOf(m.name)
-    if ok and goldAfter < goldBefore then
-        local spent = goldBefore - goldAfter
-        local got = newHave - m.have
-        if got > 0 then
-            unitPrice[m.name] = spent / got
-        end
-    else
-        setStatus("Не купилось — похоже, не хватает золота 💰 " .. goldAfter)
-    end
-    if State.analysis then
-        State.missing = computeMissing(State.analysis)
-    end
-    rebuildMissing()
-    updateGold()
-end
-
-local clearBtn = new("TextButton", {
-    Size = UDim2.new(1, 0, 0, 30),
-    Position = UDim2.new(0, 0, 0, 0),
-    BackgroundColor3 = THEME.CardLine,
-    Text = "ОЧИСТИТЬ ЗОНУ",
-    TextColor3 = THEME.Text,
-    Font = THEME.FontBold,
-    TextSize = 12,
-    ZIndex = 4,
-}, pageDupe)
-corner(8, clearBtn)
-local stopBtn = new("TextButton", {
-    Size = UDim2.new(1, 0, 0, 30),
-    Position = UDim2.new(0, 0, 0, 38),
-    BackgroundColor3 = THEME.Bad,
-    Text = "СТОП",
-    TextColor3 = THEME.Text,
-    Font = THEME.FontBold,
-    TextSize = 12,
-    ZIndex = 4,
-}, pageDupe)
-corner(8, stopBtn)
-new("TextLabel", {
-    Size = UDim2.new(1, 0, 0, 40),
-    Position = UDim2.new(0, 0, 0, 76),
-    BackgroundTransparency = 1,
-    Text = "Очищает твою зону от блоков. СТОП останавливает копирование и билд.",
-    TextColor3 = THEME.Dim,
-    Font = THEME.Font,
-    TextSize = 10,
-    TextWrapped = true,
-    ZIndex = 4,
-}, pageDupe)
-
-local buildBtn = new("TextButton", {
-    Size = UDim2.new(1, 0, 0, 32),
-    Position = UDim2.new(0, 0, 0, 0),
-    BackgroundColor3 = THEME.Accent,
-    Text = "НАЧАТЬ БИЛД",
-    TextColor3 = Color3.fromRGB(20, 20, 20),
-    Font = THEME.FontBold,
-    TextSize = 12,
-    ZIndex = 4,
-}, pageBuild)
-corner(8, buildBtn)
-local stopBtn2 = new("TextButton", {
-    Size = UDim2.new(1, 0, 0, 30),
-    Position = UDim2.new(0, 0, 0, 40),
-    BackgroundColor3 = THEME.Bad,
-    Text = "СТОП",
-    TextColor3 = THEME.Text,
-    Font = THEME.FontBold,
-    TextSize = 12,
-    ZIndex = 4,
-}, pageBuild)
-corner(8, stopBtn2)
-new("TextLabel", {
-    Size = UDim2.new(1, 0, 0, 40),
-    Position = UDim2.new(0, 0, 0, 78),
-    BackgroundTransparency = 1,
-    Text = "Ставит скопированную постройку в твою зону. Ход фаз видно внизу.",
-    TextColor3 = THEME.Dim,
-    Font = THEME.Font,
-    TextSize = 10,
-    TextWrapped = true,
-    ZIndex = 4,
-}, pageBuild)
-stopBtn2.MouseButton1Click:Connect(function()
-    State.stopBuild = true
-    setStatus("СТОП: останавливаю...")
-end)
-
-local tabBtns = {}
-local function mkTabBtn(txt, order, tabName)
-    local b = new("TextButton", {
-        Size = UDim2.new(0, 68, 0, 30),
-        BackgroundColor3 = THEME.Card,
-        Text = txt,
-        TextColor3 = THEME.Dim,
-        Font = THEME.FontBold,
-        TextSize = 11,
-        AutoButtonColor = false,
-        BorderSizePixel = 0,
-        LayoutOrder = order,
-        ClipsDescendants = true,
-        ZIndex = 4,
-    }, sidebar)
-    corner(8, b)
-    tabBtns[tabName] = b
-    return b
-end
-mkTabBtn("АНАЛИЗ", 1, "analyze")
-mkTabBtn("ДЮП", 2, "dupe")
-mkTabBtn("БИЛД", 3, "build")
-
-local function selectTab(name)
-    for tabName, btn in pairs(tabBtns) do
-        local active = (tabName == name)
-        btn.BackgroundColor3 = active and THEME.Accent or THEME.Card
-        btn.TextColor3 = active and Color3.fromRGB(15, 15, 15) or THEME.Dim
-    end
-    pageAnalyze.Visible = (name == "analyze")
-    pageDupe.Visible = (name == "dupe")
-    pageBuild.Visible = (name == "build")
-    if name == "analyze" then
-        if lastAna then
-            render3D(lastAnaName, lastAna)
-        end
-    else
-        clear3D()
-    end
-end
-trackConn(tabBtns.analyze.MouseButton1Click:Connect(function() selectTab("analyze") end))
-trackConn(tabBtns.dupe.MouseButton1Click:Connect(function() selectTab("dupe") end))
-trackConn(tabBtns.build.MouseButton1Click:Connect(function() selectTab("build") end))
-selectTab("analyze")
-
-local minimized = false
-minBtn.MouseButton1Click:Connect(function()
-    minimized = not minimized
-    content.Visible = not minimized
-    win.Size = minimized and UDim2.new(0, WIN_W, 0, 40) or UDim2.new(0, WIN_W, 0, WIN_H)
-end)
-State.statusCb = function(text)
-    statusLbl.Text = text
-end
-
-local function setBusy(v)
-    State.busy = v
-    analyzeBtn.AutoButtonColor = not v
-    dupeBtn.AutoButtonColor = not v
-    buildBtn.AutoButtonColor = not v
-end
-
-local function runAsync(fn)
     task.spawn(function()
-        setBusy(true)
-        State.stopBuild = false
-        local ok, err = pcall(fn)
-        if not ok then
-            setStatus("Ошибка: " .. tostring(err))
-        end
-        setBusy(false)
-    end)
-end
-
-analyzeBtn.MouseButton1Click:Connect(function()
-    if State.busy then
-        return
-    end
-    if not selectedPlr or not selectedPlr.Parent then
-        setStatus("Сначала выбери игрока!")
-        return
-    end
-    runAsync(function()
-        setStatus("Анализирую " .. selectedPlr.Name .. "...")
-        local ana = analyzeBuild(selectedPlr.Name)
-        if not ana or #ana.flat == 0 then
-            setStatus("У игрока нет блоков или зона пуста")
-            State.analysis = nil
-            State.missing = {}
-            rebuildMissing()
-            statLbl.Text = "Нет данных"
+        local ok, entries = pcall(readBuild, plrName)
+        if not ok or not entries or #entries == 0 then
+            setStatus("У " .. plrName .. " нет блоков", THEME.Danger)
+            State.building = false
             return
         end
-        State.analysis = ana
-        State.analysisPlr = selectedPlr.Name
-        State.missing = computeMissing(ana)
-        rebuildMissing()
-        render3D(selectedPlr.Name, ana)
-        statLbl.Text = selectedPlr.Name .. "  |  Блоков: " .. #ana.flat
-            .. "  |  Типов: " .. (function()
-                local n = 0
-                for _ in pairs(ana.counts) do
-                    n = n + 1
+
+        setStatus("Прочитал " .. #entries .. " блоков")
+        local _, missing = planMissing(entries)
+        local missCount = 0
+        for _ in pairs(missing) do missCount = missCount + 1 end
+        if missCount > 0 then
+            setStatus("Не хватает блоков: " .. missCount .. " видов")
+            local still = phaseBuy(missing)
+            local stillN = 0
+            for _ in pairs(still) do stillN = stillN + 1 end
+            if stillN > 0 then
+                if State.replaceBlocks then
+                    setStatus(stillN .. " видов не купилось — заменю другими")
+                else
+                    setStatus(stillN .. " видов не хватило", THEME.Danger)
                 end
-                return n
-            end)()
-            .. "  |  Механизмов: " .. ana.mechCount .. "  |  Размер: " .. ana.sizeText
-        setStatus("Анализ готов: " .. #ana.flat .. " блоков, не хватает типов: " .. #State.missing)
+            end
+        end
+
+        local placed, failed = phasePlace(entries, myZone, theirZone)
+        setStatus("Поставлено " .. placed .. "/" .. #entries)
+        if State.stopBuild then
+            setStatus("Остановлено. Поставлено " .. placed, THEME.Danger)
+            State.building = false
+            return
+        end
+
+        if not State.stopBuild and State.copyProps then
+            setStatus("Масштаб...")
+            phaseScale(entries)
+            setStatus("Краска...")
+            phasePaint(entries)
+            setStatus("Свойства...")
+            phaseProps(entries)
+            setStatus("Коллизия...")
+            phaseCollision(entries)
+        end
+
+        if not State.stopBuild then
+            setStatus("Якоря верёвок...")
+            fixTwoPartAnchors(entries)
+        end
+
+        if not State.stopBuild and State.copyMech then
+            setStatus("Механизмы...")
+            local b = phaseBinds(entries)
+            setStatus("Биндов: " .. b)
+            phaseActivate(entries)
+        end
+
+        local leftN = 0
+        for _ in pairs(failed or {}) do leftN = leftN + 1 end
+        if leftN > 0 then
+            setStatus("Готово. Блоков не хватило: " .. leftN, THEME.Danger)
+        else
+            setStatus("Готово! Поставлено " .. placed .. " блоков", THEME.Ok)
+        end
+        State.building = false
     end)
-end)
-
-dupeBtn.MouseButton1Click:Connect(function()
-    if State.busy then
-        return
-    end
-    if not State.analysis then
-        setStatus("Сначала сделай АНАЛИЗ")
-        return
-    end
-    runAsync(function()
-        copyBuildMain(State.analysisPlr, "КОПИРОВАНИЕ ГОТОВО!")
-    end)
-end)
-
-buildBtn.MouseButton1Click:Connect(function()
-    if State.busy then
-        return
-    end
-    if not State.analysis then
-        setStatus("Сначала сделай АНАЛИЗ")
-        return
-    end
-    runAsync(function()
-        copyBuildMain(State.analysisPlr, "БИЛД ГОТОВ!")
-    end)
-end)
-
-clearBtn.MouseButton1Click:Connect(function()
-    if State.busy then
-        return
-    end
-    runAsync(function()
-        local n = clearZone()
-        setStatus("Удалено блоков: " .. n)
-    end)
-end)
-
-stopBtn.MouseButton1Click:Connect(function()
-    State.stopBuild = true
-    setStatus("СТОП: останавливаю...")
-end)
-
-local antiAFK
-antiAFK = LocalPlayer.Idled:Connect(function()
-    pcall(function()
-        local vu = game:GetService("VirtualUser")
-        vu:CaptureController()
-        vu:ClickButton2(Vector2.new())
-    end)
-end)
-trackConn(antiAFK)
-
-getgenv().BABFT_DUPE_UNLOAD = function()
-    State.stopBuild = true
-    for _, c in ipairs(State.conns) do
-        pcall(function()
-            c:Disconnect()
-        end)
-    end
-    State.conns = {}
-    if State.gui then
-        pcall(function()
-            State.gui:Destroy()
-        end)
-    end
-    getgenv().BABFT_DUPE_UNLOAD = nil
 end
 
-setStatus("[DUPE] Скрипт загружен " .. os.date("%H:%M:%S"))
+local colL = new("Frame", {
+    Size = UDim2.new(0.5, -6, 1, -36),
+    BackgroundTransparency = 1,
+    ZIndex = 10,
+}, pageBuild)
+local colR = new("Frame", {
+    Size = UDim2.new(0.5, -6, 1, -36),
+    Position = UDim2.new(0.5, 6, 0, 0),
+    BackgroundTransparency = 1,
+    ZIndex = 5,
+}, pageBuild)
+
+local function mkSectionHead(txt, yPos, parent)
+    new("TextLabel", {
+        Size = UDim2.new(1, 0, 0, 14),
+        Position = UDim2.new(0, 0, 0, yPos),
+        BackgroundTransparency = 1,
+        Text = txt,
+        TextColor3 = THEME.Dim,
+        TextSize = 10,
+        Font = Enum.Font.GothamBold,
+        TextXAlignment = Enum.TextXAlignment.Left,
+    }, parent)
+    new("Frame", {
+        Size = UDim2.new(1, 0, 0, 1),
+        Position = UDim2.new(0, 0, 0, yPos + 14),
+        BackgroundColor3 = THEME.Outline,
+        BackgroundTransparency = 0.4,
+        BorderSizePixel = 0,
+    }, parent)
+    return yPos + 20
+end
+
+local function mkButton(txt, yPos, h, parent, cb, isPrimary)
+    local b = new("TextButton", {
+        Size = UDim2.new(1, 0, 0, h or 26),
+        Position = UDim2.new(0, 0, 0, yPos),
+        BackgroundColor3 = isPrimary and THEME.Accent or THEME.Panel,
+        Text = txt,
+        TextColor3 = isPrimary and THEME.Bg or THEME.Text,
+        TextSize = 12,
+        Font = Enum.Font.GothamBold,
+        BorderSizePixel = 0,
+        AutoButtonColor = true,
+        ClipsDescendants = true,
+    }, parent)
+    corner(b, 8)
+    if isPrimary then gradient(b, THEME.Accent, THEME.Accent2, 0) end
+    trackConn(b.MouseButton1Click:Connect(cb))
+    return b
+end
+
+local function mkToggle(txt, yPos, parent, getF, setF)
+    local row = new("Frame", {
+        Size = UDim2.new(1, 0, 0, 24),
+        Position = UDim2.new(0, 0, 0, yPos),
+        BackgroundTransparency = 1,
+    }, parent)
+    new("TextLabel", {
+        Size = UDim2.new(1, -50, 1, 0),
+        BackgroundTransparency = 1,
+        Text = txt,
+        TextColor3 = THEME.Text,
+        TextSize = 11,
+        Font = Enum.Font.Gotham,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+    }, row)
+    local pill = new("TextButton", {
+        Size = UDim2.new(0, 40, 0, 18),
+        Position = UDim2.new(1, -44, 0.5, -9),
+        BackgroundColor3 = getF() and THEME.Accent or THEME.Outline,
+        Text = "",
+        BorderSizePixel = 0,
+        AutoButtonColor = false,
+    }, row)
+    corner(pill, 9)
+    local knob = new("Frame", {
+        Size = UDim2.new(0, 14, 0, 14),
+        Position = getF() and UDim2.new(1, -17, 0.5, -7) or UDim2.new(0, 3, 0.5, -7),
+        BackgroundColor3 = THEME.Text,
+        BorderSizePixel = 0,
+    }, pill)
+    corner(knob, 7)
+    trackConn(pill.MouseButton1Click:Connect(function()
+        setF(not getF())
+        pill.BackgroundColor3 = getF() and THEME.Accent or THEME.Outline
+        knob.Position = getF() and UDim2.new(1, -17, 0.5, -7) or UDim2.new(0, 3, 0.5, -7)
+    end))
+    return row
+end
+
+local function mkSlider(txt, yPos, parent, minV, maxV, getF, setF)
+    local row = new("Frame", {
+        Size = UDim2.new(1, 0, 0, 30),
+        Position = UDim2.new(0, 0, 0, yPos),
+        BackgroundTransparency = 1,
+    }, parent)
+    local lbl = new("TextLabel", {
+        Size = UDim2.new(1, 0, 0, 13),
+        BackgroundTransparency = 1,
+        Text = txt .. ": " .. string.format("%.2f", getF()),
+        TextColor3 = THEME.Dim,
+        TextSize = 11,
+        Font = Enum.Font.Gotham,
+        TextXAlignment = Enum.TextXAlignment.Left,
+    }, row)
+    local bar = new("Frame", {
+        Size = UDim2.new(1, 0, 0, 8),
+        Position = UDim2.new(0, 0, 0, 18),
+        BackgroundColor3 = THEME.Outline,
+        BorderSizePixel = 0,
+    }, row)
+    corner(bar, 4)
+    local fillW = (getF() - minV) / (maxV - minV)
+    local fill = new("Frame", {
+        Size = UDim2.new(math.clamp(fillW, 0, 1), 0, 1, 0),
+        BackgroundColor3 = THEME.Accent,
+        BorderSizePixel = 0,
+    }, bar)
+    corner(fill, 4)
+    local dragging = false
+    local function upd(x)
+        local rel = math.clamp((x - bar.AbsolutePosition.X) / bar.AbsoluteSize.X, 0, 1)
+        local v = minV + (maxV - minV) * rel
+        setF(v)
+        fill.Size = UDim2.new(rel, 0, 1, 0)
+        lbl.Text = txt .. ": " .. string.format("%.2f", v)
+    end
+    trackConn(bar.InputBegan:Connect(function(i)
+        if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+            dragging = true
+            upd(i.Position.X)
+        end
+    end))
+    trackConn(UserInput.InputEnded:Connect(function(i)
+        if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+            dragging = false
+        end
+    end))
+    trackConn(UserInput.InputChanged:Connect(function(i)
+        if dragging and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
+            upd(i.Position.X)
+        end
+    end))
+    return row
+end
+
+local function mkDropdown(txt, yPos, parent)
+    local head = new("TextButton", {
+        Size = UDim2.new(1, 0, 0, 26),
+        Position = UDim2.new(0, 0, 0, yPos),
+        BackgroundColor3 = THEME.Panel,
+        Text = txt,
+        TextColor3 = THEME.Text,
+        TextSize = 12,
+        Font = Enum.Font.GothamBold,
+        BorderSizePixel = 0,
+        AutoButtonColor = true,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        ZIndex = 14,
+    }, parent)
+    corner(head, 8)
+    stroke(head, THEME.Outline, 0.3, 1)
+    new("UIPadding", { PaddingLeft = UDim.new(0, 10) }, head)
+    local open = false
+    local list = new("ScrollingFrame", {
+        Size = UDim2.new(1, 0, 0, 0),
+        Position = UDim2.new(0, 0, 0, yPos + 28),
+        BackgroundColor3 = THEME.Main,
+        BorderSizePixel = 0,
+        Visible = false,
+        ScrollBarThickness = 3,
+        ScrollBarImageColor3 = THEME.Accent,
+        CanvasSize = UDim2.new(0, 0, 0, 0),
+        AutomaticCanvasSize = Enum.AutomaticSize.Y,
+        ZIndex = 15,
+    }, parent)
+    corner(list, 8)
+    new("UIListLayout", { Padding = UDim.new(0, 2) }, list)
+    local opts = {}
+    local chosen = nil
+    local function rebuild()
+        for _, c in ipairs(list:GetChildren()) do
+            if c:IsA("TextButton") then c:Destroy() end
+        end
+        for _, o in ipairs(opts) do
+            local ob = new("TextButton", {
+                Size = UDim2.new(1, -6, 0, 22),
+                BackgroundColor3 = (o == chosen) and THEME.Accent or THEME.Bg,
+                Text = o,
+                TextColor3 = (o == chosen) and THEME.Bg or THEME.Text,
+                TextSize = 11,
+                Font = Enum.Font.Gotham,
+                BorderSizePixel = 0,
+                TextXAlignment = Enum.TextXAlignment.Left,
+                ZIndex = 16,
+            }, list)
+            corner(ob, 5)
+            new("UIPadding", { PaddingLeft = UDim.new(0, 8) }, ob)
+            trackConn(ob.MouseButton1Click:Connect(function()
+                chosen = o
+                head.Text = txt .. ": " .. o
+                list.Visible = false
+                open = false
+                list.Size = UDim2.new(1, 0, 0, 0)
+            end))
+        end
+    end
+    trackConn(head.MouseButton1Click:Connect(function()
+        open = not open
+        list.Visible = open
+        if open then
+            rebuild()
+            local n = #opts
+            list.Size = UDim2.new(1, 0, 0, math.min(n, 5) * 24 + 4)
+        else
+            list.Size = UDim2.new(1, 0, 0, 0)
+        end
+    end))
+    return {
+        setOptions = function(o)
+            opts = o
+            if open then rebuild() end
+        end,
+        get = function() return chosen end,
+    }
+end
+
+local ySecL = mkSectionHead("КОПИРОВАНИЕ", 0, colL)
+local dd = mkDropdown("Игрок", ySecL, colL)
+local y = ySecL + 36
+
+mkButton("КОПИРОВАТЬ БИЛД", y, 28, colL, function()
+    local sel = dd.get()
+    if not sel then
+        setStatus("выбери игрока в списке!", THEME.Danger)
+        return
+    end
+    copyBuild(sel)
+end, true)
+y = y + 32
+
+mkButton("ЛУЧШИЙ БИЛД", y, 28, colL, function()
+    local list = listBuilders()
+    if #list == 0 then
+        setStatus("Никто не строил", THEME.Danger)
+        return
+    end
+    dd.setOptions(list)
+    copyBuild(list[1])
+end)
+y = y + 32
+
+mkButton("ОЧИСТИТЬ МОЮ ЗОНУ", y, 24, colL, function()
+    if State.building then return end
+    State.stopBuild = false
+    setStatus("Чищу зону...")
+    task.spawn(function()
+        local n = clearZone()
+        setStatus("Удалено блоков: " .. n, THEME.Ok)
+    end)
+end)
+y = y + 28
+
+mkButton("СТОП", y, 24, colL, function()
+    State.stopBuild = true
+    setStatus("Останавливаю...", THEME.Danger)
+end)
+
+local ySecR = mkSectionHead("НАСТРОЙКИ", 0, colR)
+mkToggle("Свойства (отвертка)", ySecR + 2, colR,
+    function() return State.copyProps end,
+    function(v) State.copyProps = v end)
+mkToggle("Механизмы (поршни/моторы)", ySecR + 28, colR,
+    function() return State.copyMech end,
+    function(v) State.copyMech = v end)
+mkToggle("Покупать недостающие блоки", ySecR + 54, colR,
+    function() return State.buyMissing end,
+    function(v) State.buyMissing = v end)
+mkToggle("Заменять блоки, которых нет", ySecR + 80, colR,
+    function() return State.replaceBlocks end,
+    function(v) State.replaceBlocks = v end)
+mkSlider("Задержка блока", ySecR + 108, colR, 0.05, 1.0,
+    function() return State.blockDelay end,
+    function(v) State.blockDelay = v end)
+
+local statusLabel = new("TextLabel", {
+    Size = UDim2.new(1, 0, 0, 28),
+    Position = UDim2.new(0, 0, 1, -30),
+    BackgroundColor3 = THEME.Panel,
+    Text = "Готов",
+    TextColor3 = THEME.Text,
+    TextSize = 11,
+    Font = Enum.Font.Gotham,
+    BorderSizePixel = 0,
+    TextWrapped = true,
+}, pageBuild)
+corner(statusLabel, 8)
+State.statusLabel = statusLabel
+
+local function refreshBuildPlayers()
+    local list = listBuilders()
+    dd.setOptions(list)
+end
+
+trackConn(tabBtns.build.MouseButton1Click:Connect(function()
+    pcall(refreshBuildPlayers)
+end))
+
+trackConn(Players.PlayerAdded:Connect(function()
+    task.wait(1)
+    pcall(refreshOptions)
+    pcall(refreshBuildPlayers)
+end))
+
+trackConn(Players.PlayerRemoving:Connect(function(plr)
+    task.wait(1)
+    pcall(refreshOptions)
+    pcall(refreshBuildPlayers)
+    if nameLabel.Text == plr.Name then
+        nameLabel.Text = "Выбери игрока"
+        baseSwatch.BackgroundColor3 = THEME.Accent
+        clearViewport()
+        clearTypeList()
+        if curAnalyzed == plr.Name then
+            curAnalyzed = nil
+            curFolder = nil
+            clearLive()
+        end
+    end
+end))
+
+getgenv().BABFT_STUDIO_UNLOAD = function()
+    State.stopBuild = true
+    clearLive()
+    for _, c in ipairs(conns) do
+        pcall(function() c:Disconnect() end)
+    end
+    conns = {}
+    pcall(function() gui:Destroy() end)
+    getgenv().BABFT_STUDIO_UNLOAD = nil
+    warn("[STUDIO] выгружен")
+end
+
+task.spawn(function()
+    task.wait(0.3)
+    pcall(refreshOptions)
+    pcall(refreshBuildPlayers)
+end)
+
+selectTab("analyze")
+win.Visible = true
+
+warn("[STUDIO] BABFT STUDIO загружен " .. os.date("%H:%M:%S"))
