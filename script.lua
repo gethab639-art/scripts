@@ -26,6 +26,7 @@ local State = {
     gap        = 120,
     maxBlocks  = 500,
     clearBatch = 40,
+    lastAct    = os.clock(),
 }
 
 local CONTROLLER_NAMES = {
@@ -390,6 +391,7 @@ local statusLabel = new("TextLabel", {
 State.statusLabel = statusLabel
 
 local function setStatus(txt, color)
+    State.lastAct = os.clock()
     if State.statusLabel then
         State.statusLabel.Text = txt
         State.statusLabel.TextColor3 = color or THEME.Text
@@ -1624,8 +1626,11 @@ local function phasePlace(entries, myZone, theirZone)
     if not State.stopBuild and #failed > 0 then
         setStatus("Достройка: " .. #failed .. " блоков")
         local still = {}
+        local fi = 0
         for _, entry in ipairs(failed) do
             if State.stopBuild then break end
+            fi = fi + 1
+            setStatus("Достройка " .. fi .. "/" .. #failed)
             local b = placeOne(entry, myZone, relOf, getOwned(), nil)
             if b then
                 entry.placed = b
@@ -1659,6 +1664,7 @@ local function fixTwoPartAnchors(entries)
         if b and TWO_PART[entry.name] and b:FindFirstChild("PPart") then
             local pp = b.PPart
             if pp.Anchored ~= entry.anchored then
+                setStatus("Якоря верёвок: " .. entry.name)
                 pcall(function()
                     prf:InvokeServer("Anchored", { b }, tostring(entry.anchored))
                 end)
@@ -1871,6 +1877,7 @@ local function phaseProps(entries)
         if State.stopBuild then break end
         local b = entry.placed
         if b and b:FindFirstChild("PPart") then
+            setStatus("Свойства: " .. entry.name)
             if not TWO_PART[entry.name] then
             for propName, val in pairs(entry.nums) do
 
@@ -1936,10 +1943,17 @@ local function phaseConstraintProps(entries)
     local propRF = prTool and (prTool:FindFirstChild("SetPropertieRF") or prTool:FindFirstChild("RF"))
     if not propRF then return 0 end
     local n = 0
+    local totalTP = 0
+    for _, entry in ipairs(entries) do
+        if entry.placed and TWO_PART[entry.name] and next(entry.nums) then totalTP = totalTP + 1 end
+    end
+    local idxTP = 0
     for _, entry in ipairs(entries) do
         if State.stopBuild then break end
         local b = entry.placed
         if b and b.Parent and TWO_PART[entry.name] and next(entry.nums) then
+            idxTP = idxTP + 1
+            setStatus("Пружины/верёвки " .. idxTP .. "/" .. totalTP)
             for propName, val in pairs(entry.nums) do
                 if State.stopBuild then break end
                 local want = tonumber(val)
@@ -2075,6 +2089,7 @@ local function phaseBinds(entries)
         if State.stopBuild then break end
         local ctrl = entry.placed
         if ctrl and ctrl.Parent and #entry.binds > 0 then
+            setStatus("Механизмы: " .. ctrl.Name)
             local keyedActs, keyedKeys, unkeyedActs = {}, {}, {}
             local isSeat = isSeatController(ctrl)
             for _, row in ipairs(entry.binds) do
@@ -2701,20 +2716,20 @@ local function copyBuild(plrName)
     State.stopBuild = false
     State.seen = snapshotOwn()
     task.spawn(function()
+        local okAll, errAll = pcall(function()
         local ok, entries = pcall(readBuild, plrName)
         if not ok then
             setStatus("Ошибка чтения постройки " .. plrName, THEME.Danger)
-            State.building = false
             return
         end
         if not entries or #entries == 0 then
             setStatus("У " .. plrName .. " нет блоков для копии", THEME.Danger)
-            State.building = false
             return
         end
 
         setStatus("Прочитал " .. #entries .. " блоков")
-        local _, missing = planMissing(entries)
+        local okM, missing = pcall(planMissing, entries)
+        if not okM or not missing then missing = {} end
         local missCount = 0
         for _ in pairs(missing) do missCount = missCount + 1 end
         if missCount > 0 then
@@ -2725,7 +2740,8 @@ local function copyBuild(plrName)
             table.sort(missParts)
             setStatus("Не хватает: " .. table.concat(missParts, ", "))
             task.wait(1.5)
-            local still = phaseDupe(missing)
+            local okD, still = pcall(phaseDupe, missing)
+            if not okD or not still then still = {} end
             local stillN = 0
             for _ in pairs(still) do stillN = stillN + 1 end
             if stillN > 0 then
@@ -2746,7 +2762,6 @@ local function copyBuild(plrName)
         setStatus("Поставлено " .. placed .. "/" .. #entries)
         if State.stopBuild then
             setStatus("Остановлено. Поставлено " .. placed, THEME.Danger)
-            State.building = false
             return
         end
 
@@ -2781,6 +2796,10 @@ local function copyBuild(plrName)
             setStatus("Готово. Блоков не хватило: " .. leftN, THEME.Danger)
         else
             setStatus("Готово! Поставлено " .. placed .. " блоков", THEME.Ok)
+        end
+        end)
+        if not okAll then
+            setStatus("Сбой копирования: " .. tostring(errAll), THEME.Danger)
         end
         State.building = false
     end)
@@ -2880,6 +2899,7 @@ local function mkSlider(txt, yPos, parent, minV, maxV, getF, setF)
     }, parent)
     local lbl = new("TextLabel", {
         Size = UDim2.new(1, 0, 0, 13),
+        Position = UDim2.new(0, 0, 0, 0),
         BackgroundTransparency = 1,
         Text = txt .. ": " .. string.format("%.2f", getF()),
         TextColor3 = THEME.Dim,
@@ -3015,6 +3035,16 @@ trackConn(Players.PlayerRemoving:Connect(function(plr)
         end
     end
 end))
+
+task.spawn(function()
+    while gui.Parent do
+        task.wait(5)
+        if State.building and State.lastAct and os.clock() - State.lastAct > 120 then
+            State.building = false
+            setStatus("Копирование зависло — сброшено, жми КОПИРОВАТЬ заново", THEME.Danger)
+        end
+    end
+end)
 
 getgenv().BABFT_STUDIO_UNLOAD = function()
     State.stopBuild = true
