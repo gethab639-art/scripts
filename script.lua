@@ -9,6 +9,8 @@ local Players      = game:GetService("Players")
 local RunService   = game:GetService("RunService")
 local UserInput    = game:GetService("UserInputService")
 local GuiService   = game:GetService("GuiService")
+local TweenService = game:GetService("TweenService")
+
 
 local player   = Players.LocalPlayer
 
@@ -524,6 +526,12 @@ local function mkTabBtn(txt, xFrac, tabName)
     }, tabRow)
     corner(b, 7)
     stroke(b, THEME.Outline, 0.25, 1)
+    trackConn(b.MouseEnter:Connect(function()
+        if b.TextColor3 == THEME.Dim then b.TextColor3 = THEME.Text end
+    end))
+    trackConn(b.MouseLeave:Connect(function()
+        if b.TextColor3 == THEME.Text then b.TextColor3 = THEME.Dim end
+    end))
     tabBtns[tabName] = b
     return b
 end
@@ -1075,7 +1083,7 @@ local function fillTypeList(counts, colors)
             TextTruncate = Enum.TextTruncate.AtEnd,
         }, rowF)
         new("TextLabel", {
-            Size = UDim2.new(0, 38, 18, 18),
+            Size = UDim2.fromOffset(38, 18),
             Position = UDim2.new(1, -40, 0, 0),
             BackgroundTransparency = 1,
             Text = pct .. "%",
@@ -3139,29 +3147,34 @@ local function mkSectionHead(txt, yPos, parent)
         Position = UDim2.new(0, 0, 0, yPos),
         BackgroundTransparency = 1,
         Text = txt,
-        TextColor3 = THEME.Dim,
+        TextColor3 = THEME.Accent2,
         TextSize = 10,
         Font = Enum.Font.GothamBold,
         TextXAlignment = Enum.TextXAlignment.Left,
     }, parent)
-    new("Frame", {
+    local line = new("Frame", {
         Size = UDim2.new(1, 0, 0, 1),
         Position = UDim2.new(0, 0, 0, yPos + 14),
         BackgroundColor3 = THEME.Outline,
         BackgroundTransparency = 0.4,
         BorderSizePixel = 0,
     }, parent)
+    gradient(line, THEME.Accent, THEME.Outline, 0)
     return yPos + 20
 end
 
 local function mkToggle(txt, yPos, parent, getF, setF)
     local row = new("Frame", {
-        Size = UDim2.new(1, 0, 0, 24),
+        Size = UDim2.new(1, 0, 0, 26),
         Position = UDim2.new(0, 0, 0, yPos),
-        BackgroundTransparency = 1,
+        BackgroundColor3 = THEME.Panel,
+        BackgroundTransparency = 0.35,
+        BorderSizePixel = 0,
     }, parent)
+    corner(row, 8)
     new("TextLabel", {
-        Size = UDim2.new(1, -50, 1, 0),
+        Size = UDim2.new(1, -70, 1, 0),
+        Position = UDim2.new(0, 10, 0, 0),
         BackgroundTransparency = 1,
         Text = txt,
         TextColor3 = THEME.Text,
@@ -3171,25 +3184,31 @@ local function mkToggle(txt, yPos, parent, getF, setF)
         TextTruncate = Enum.TextTruncate.AtEnd,
     }, row)
     local pill = new("TextButton", {
-        Size = UDim2.new(0, 40, 0, 18),
-        Position = UDim2.new(1, -44, 0.5, -9),
+        Size = UDim2.new(0, 44, 0, 20),
+        Position = UDim2.new(1, -54, 0.5, -10),
         BackgroundColor3 = getF() and THEME.Accent or THEME.Outline,
         Text = "",
         BorderSizePixel = 0,
         AutoButtonColor = false,
     }, row)
-    corner(pill, 9)
+    corner(pill, 10)
     local knob = new("Frame", {
-        Size = UDim2.new(0, 14, 0, 14),
-        Position = getF() and UDim2.new(1, -17, 0.5, -7) or UDim2.new(0, 3, 0.5, -7),
+        Size = UDim2.new(0, 16, 0, 16),
+        Position = getF() and UDim2.new(1, -19, 0.5, -8) or UDim2.new(0, 3, 0.5, -8),
         BackgroundColor3 = THEME.Text,
         BorderSizePixel = 0,
     }, pill)
-    corner(knob, 7)
+    corner(knob, 8)
+    local function visual()
+        local on = getF()
+        pcall(function()
+            TweenService:Create(pill, TweenInfo.new(0.12), { BackgroundColor3 = on and THEME.Accent or THEME.Outline }):Play()
+            TweenService:Create(knob, TweenInfo.new(0.12), { Position = on and UDim2.new(1, -19, 0.5, -8) or UDim2.new(0, 3, 0.5, -8) }):Play()
+        end)
+    end
     trackConn(pill.MouseButton1Click:Connect(function()
         setF(not getF())
-        pill.BackgroundColor3 = getF() and THEME.Accent or THEME.Outline
-        knob.Position = getF() and UDim2.new(1, -17, 0.5, -7) or UDim2.new(0, 3, 0.5, -7)
+        visual()
     end))
     return row
 end
@@ -3761,36 +3780,58 @@ local selectedSave = nil
 
 local savesY = mkSectionHead("СВОЙ СЕЙВ", 0, pageSaves)
 
-new("TextLabel", {
-    Size = UDim2.new(1, -124, 0, 16),
+local nameCard = new("Frame", {
+    Size = UDim2.new(1, 0, 0, 60),
     Position = UDim2.new(0, 0, 0, savesY + 2),
-    BackgroundTransparency = 1,
-    Text = "Название:",
-    TextColor3 = THEME.Dim,
-    TextSize = 11,
-    Font = Enum.Font.Gotham,
-    TextXAlignment = Enum.TextXAlignment.Left,
+    BackgroundColor3 = THEME.Panel,
+    BorderSizePixel = 0,
 }, pageSaves)
+corner(nameCard, 10)
+stroke(nameCard, THEME.Outline, 0.3, 1)
+gradient(nameCard, THEME.Panel, THEME.Main, 115)
+
+new("TextLabel", {
+    Size = UDim2.new(1, -16, 0, 12),
+    Position = UDim2.new(0, 10, 0, 7),
+    BackgroundTransparency = 1,
+    Text = "НАЗВАНИЕ ПОСТРОЙКИ",
+    TextColor3 = THEME.Dim,
+    TextSize = 9,
+    Font = Enum.Font.GothamBold,
+    TextXAlignment = Enum.TextXAlignment.Left,
+}, nameCard)
 
 local saveNameBox = new("TextBox", {
-    Size = UDim2.new(1, -124, 0, 28),
-    Position = UDim2.new(0, 0, 0, savesY + 20),
-    BackgroundColor3 = THEME.Main,
+    Size = UDim2.new(1, -138, 0, 26),
+    Position = UDim2.new(0, 10, 0, 26),
+    BackgroundColor3 = THEME.Bg,
     Text = "",
-    PlaceholderText = "Название сейва",
+    PlaceholderText = "Напиши название...",
     PlaceholderColor3 = THEME.Dim,
     TextColor3 = THEME.Text,
     TextSize = 12,
-    Font = Enum.Font.GothamBold,
+    Font = Enum.Font.Gotham,
     ClearTextOnFocus = false,
     TextXAlignment = Enum.TextXAlignment.Left,
-}, pageSaves)
+}, nameCard)
 corner(saveNameBox, 7)
-stroke(saveNameBox, THEME.Accent, 0.15, 1.5)
+local boxStroke = stroke(saveNameBox, THEME.Outline, 0.4, 1)
+new("UIPadding", {
+    PaddingLeft = UDim.new(0, 9),
+    PaddingRight = UDim.new(0, 9),
+}, saveNameBox)
+trackConn(saveNameBox.Focused:Connect(function()
+    boxStroke.Color = THEME.Accent
+    boxStroke.Transparency = 0.1
+end))
+trackConn(saveNameBox.FocusLost:Connect(function()
+    boxStroke.Color = THEME.Outline
+    boxStroke.Transparency = 0.4
+end))
 
 local savesSaveBtn = new("TextButton", {
-    Size = UDim2.new(0, 116, 0, 28),
-    Position = UDim2.new(1, -116, 0, savesY + 20),
+    Size = UDim2.new(0, 116, 0, 26),
+    Position = UDim2.new(1, -126, 0, 26),
     BackgroundColor3 = THEME.Accent,
     Text = "СОХРАНИТЬ",
     TextColor3 = THEME.Bg,
@@ -3799,14 +3840,14 @@ local savesSaveBtn = new("TextButton", {
     BorderSizePixel = 0,
     AutoButtonColor = true,
     ClipsDescendants = true,
-}, pageSaves)
+}, nameCard)
 corner(savesSaveBtn, 7)
 gradient(savesSaveBtn, THEME.Accent, THEME.Accent2, 0)
 trackConn(savesSaveBtn.MouseButton1Click:Connect(function()
     saveOwnBuild(saveNameBox.Text)
 end))
 
-local savesY2 = mkSectionHead("МОИ СЕЙВЫ", savesY + 60, pageSaves)
+local savesY2 = mkSectionHead("МОИ СЕЙВЫ", savesY + 70, pageSaves)
 
 local savesDrop = nil
 
