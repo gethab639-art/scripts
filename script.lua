@@ -1310,7 +1310,7 @@ local function placeOne(entry, myZone, relOf, owned, useName)
         if secTarget then
             placeRF:InvokeServer(bName, amt, myZone, nil, true, target, secTarget)
         else
-            placeRF:InvokeServer(bName, amt, myZone, rel, anchored, target, false)
+            placeRF:InvokeServer(bName, amt, myZone, rel, true, true)
         end
     end)
     if not ok then return nil end
