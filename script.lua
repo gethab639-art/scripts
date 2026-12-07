@@ -122,24 +122,40 @@ end
 local function zoneObjOf(plrName)
     local plr = Players:FindFirstChild(plrName)
     if not plr then return nil end
-    local res = nil
+    local ptc = nil
+    pcall(function() ptc = plr.TeamColor end)
+    if not ptc then return nil end
+    local bestPart, bestVol = nil, -1
+    local anyMatch = nil
     pcall(function()
         for _, z in ipairs(workspace:GetChildren()) do
             if z ~= workspace.Blocks then
+                local match = false
                 local tc = z:FindFirstChild("TeamColor")
-                if tc and tc.Value == plr.TeamColor then
-                    res = z
-                    break
+                if tc then
+                    local v = nil
+                    pcall(function() v = tc.Value end)
+                    if v ~= nil and (v == ptc or tostring(v) == tostring(ptc)) then match = true end
                 end
-                local ok, ztc = pcall(function() return z.TeamColor end)
-                if ok and ztc == plr.TeamColor then
-                    res = z
-                    break
+                if not match then
+                    local ok, ztc = pcall(function() return z.TeamColor end)
+                    if ok and ztc ~= nil and (ztc == ptc or tostring(ztc) == tostring(ptc)) then match = true end
+                end
+                if match then
+                    if z:IsA("BasePart") then
+                        local vol = z.Size.X * z.Size.Y * z.Size.Z
+                        if vol > bestVol then
+                            bestPart = z
+                            bestVol = vol
+                        end
+                    elseif not anyMatch then
+                        anyMatch = z
+                    end
                 end
             end
         end
     end)
-    return res
+    return bestPart or anyMatch
 end
 
 local function zoneBoundsOf(zoneObj)
@@ -418,8 +434,8 @@ local function mkTabBtn(txt, xFrac, tabName)
     return b
 end
 
-mkTabBtn("АНАЛИЗ", 0, "analyze")
-mkTabBtn("БИЛД", 0.5, "build")
+mkTabBtn("АНАЛИЗ-БИЛД", 0, "analyze")
+mkTabBtn("НАСТРОЙКИ", 0.5, "build")
 
 local function selectTab(name)
     for tabName, btn in pairs(tabBtns) do
@@ -647,7 +663,7 @@ local plrDrop = mkMiniDropdown(anaHead, {}, "-", function(disp)
 end, DROP_W)
 
 local viewport = new("ViewportFrame", {
-    Size = UDim2.new(0.62, -14, 1, -40),
+    Size = UDim2.new(0.62, -14, 1, -106),
     Position = UDim2.fromOffset(0, 38),
     BackgroundColor3 = Color3.fromRGB(10, 10, 16),
     BorderSizePixel = 0,
@@ -774,7 +790,7 @@ local function setInfo(key, text)
 end
 
 local typePanel = new("ScrollingFrame", {
-    Size = UDim2.new(0.38, -8, 1, -(158 + 8)),
+    Size = UDim2.new(0.38, -8, 1, -(158 + 74)),
     Position = UDim2.new(0.62, 8, 0, 150),
     BackgroundColor3 = THEME.Panel,
     BorderSizePixel = 0,
@@ -840,7 +856,7 @@ local function fillTypeList(counts, colors)
             TextTruncate = Enum.TextTruncate.AtEnd,
         }, rowF)
         new("TextLabel", {
-            Size = UDim2.fromOffset(38, 18),
+            Size = UDim2.new(0, 38, 0, 18),
             Position = UDim2.new(1, -40, 0, 0),
             BackgroundTransparency = 1,
             Text = pct .. "%",
@@ -1986,16 +2002,27 @@ local function listBuilders()
 end
 
 local function copyBuild(plrName)
-    if State.building then return end
+    if State.building then
+        setStatus("Копирование уже идёт, жми СТОП", THEME.Danger)
+        return
+    end
     local plr = Players:FindFirstChild(plrName)
+    if not plr then
+        setStatus(plrName .. " вышел с сервера", THEME.Danger)
+        return
+    end
     local theirZone = zoneOf(plr)
     local myZone = zoneOf(player)
     if not myZone then
-        setStatus("Не нашёл свою зону!", THEME.Danger)
+        setStatus("Не нашёл СВОЮ зону (TeamColor: " .. teamNameOf(player) .. ")", THEME.Danger)
         return
     end
     if not theirZone then
-        setStatus("Не нашёл зону " .. plrName, THEME.Danger)
+        setStatus("Не нашёл зону " .. plrName .. " (TeamColor: " .. teamNameOf(plr) .. ")", THEME.Danger)
+        return
+    end
+    if not blocksFolderOf(plrName) then
+        setStatus("У " .. plrName .. " нет папки блоков", THEME.Danger)
         return
     end
 
@@ -2004,8 +2031,13 @@ local function copyBuild(plrName)
     State.seen = snapshotOwn()
     task.spawn(function()
         local ok, entries = pcall(readBuild, plrName)
-        if not ok or not entries or #entries == 0 then
-            setStatus("У " .. plrName .. " нет блоков", THEME.Danger)
+        if not ok then
+            setStatus("Ошибка чтения постройки " .. plrName, THEME.Danger)
+            State.building = false
+            return
+        end
+        if not entries or #entries == 0 then
+            setStatus("У " .. plrName .. " нет блоков для копии", THEME.Danger)
             State.building = false
             return
         end
@@ -2028,7 +2060,10 @@ local function copyBuild(plrName)
             end
         end
 
-        local placed, failed = phasePlace(entries, myZone, theirZone)
+        local okP, placed, failed = pcall(phasePlace, entries, myZone, theirZone)
+        if not okP then
+            placed, failed = 0, {}
+        end
         setStatus("Поставлено " .. placed .. "/" .. #entries)
         if State.stopBuild then
             setStatus("Остановлено. Поставлено " .. placed, THEME.Danger)
@@ -2038,25 +2073,25 @@ local function copyBuild(plrName)
 
         if not State.stopBuild and State.copyProps then
             setStatus("Масштаб...")
-            phaseScale(entries)
+            pcall(phaseScale, entries)
             setStatus("Краска...")
-            phasePaint(entries)
+            pcall(phasePaint, entries)
             setStatus("Свойства...")
-            phaseProps(entries)
+            pcall(phaseProps, entries)
             setStatus("Коллизия...")
-            phaseCollision(entries)
+            pcall(phaseCollision, entries)
         end
 
         if not State.stopBuild then
             setStatus("Якоря верёвок...")
-            fixTwoPartAnchors(entries)
+            pcall(fixTwoPartAnchors, entries)
         end
 
         if not State.stopBuild and State.copyMech then
             setStatus("Механизмы...")
-            local b = phaseBinds(entries)
-            setStatus("Биндов: " .. b)
-            phaseActivate(entries)
+            local okB, b = pcall(phaseBinds, entries)
+            setStatus("Биндов: " .. (okB and b or 0))
+            pcall(phaseActivate, entries)
         end
 
         local leftN = 0
@@ -2070,17 +2105,36 @@ local function copyBuild(plrName)
     end)
 end
 
-local colL = new("Frame", {
-    Size = UDim2.new(0.5, -6, 1, -36),
+local buildStrip = new("Frame", {
+    Size = UDim2.new(1, 0, 0, 66),
+    Position = UDim2.new(0, 0, 1, -66),
     BackgroundTransparency = 1,
-    ZIndex = 10,
-}, pageBuild)
-local colR = new("Frame", {
-    Size = UDim2.new(0.5, -6, 1, -36),
-    Position = UDim2.new(0.5, 6, 0, 0),
+}, pageAnalyze)
+
+local ddWrap = new("Frame", {
+    Size = UDim2.new(0.34, -4, 0, 26),
     BackgroundTransparency = 1,
     ZIndex = 5,
-}, pageBuild)
+}, buildStrip)
+
+local function stripBtn(txt, xF, xO, wF, wO, cb, isPrimary)
+    local b = new("TextButton", {
+        Size = UDim2.new(wF, wO, 0, 26),
+        Position = UDim2.new(xF, xO, 0, 0),
+        BackgroundColor3 = isPrimary and THEME.Accent or THEME.Panel,
+        Text = txt,
+        TextColor3 = isPrimary and THEME.Bg or THEME.Text,
+        TextSize = 11,
+        Font = Enum.Font.GothamBold,
+        BorderSizePixel = 0,
+        AutoButtonColor = true,
+        ClipsDescendants = true,
+    }, buildStrip)
+    corner(b, 8)
+    if isPrimary then gradient(b, THEME.Accent, THEME.Accent2, 0) end
+    trackConn(b.MouseButton1Click:Connect(cb))
+    return b
+end
 
 local function mkSectionHead(txt, yPos, parent)
     new("TextLabel", {
@@ -2101,25 +2155,6 @@ local function mkSectionHead(txt, yPos, parent)
         BorderSizePixel = 0,
     }, parent)
     return yPos + 20
-end
-
-local function mkButton(txt, yPos, h, parent, cb, isPrimary)
-    local b = new("TextButton", {
-        Size = UDim2.new(1, 0, 0, h or 26),
-        Position = UDim2.new(0, 0, 0, yPos),
-        BackgroundColor3 = isPrimary and THEME.Accent or THEME.Panel,
-        Text = txt,
-        TextColor3 = isPrimary and THEME.Bg or THEME.Text,
-        TextSize = 12,
-        Font = Enum.Font.GothamBold,
-        BorderSizePixel = 0,
-        AutoButtonColor = true,
-        ClipsDescendants = true,
-    }, parent)
-    corner(b, 8)
-    if isPrimary then gradient(b, THEME.Accent, THEME.Accent2, 0) end
-    trackConn(b.MouseButton1Click:Connect(cb))
-    return b
 end
 
 local function mkToggle(txt, yPos, parent, getF, setF)
@@ -2299,11 +2334,9 @@ local function mkDropdown(txt, yPos, parent)
     }
 end
 
-local ySecL = mkSectionHead("КОПИРОВАНИЕ", 0, colL)
-local dd = mkDropdown("Игрок", ySecL, colL)
-local y = ySecL + 36
+local dd = mkDropdown("Игрок", 0, ddWrap)
 
-mkButton("КОПИРОВАТЬ БИЛД", y, 28, colL, function()
+stripBtn("КОПИРОВАТЬ", 0.34, 2, 0.22, -2, function()
     local sel = dd.get()
     if not sel then
         setStatus("Выбери игрока в списке!", THEME.Danger)
@@ -2311,9 +2344,7 @@ mkButton("КОПИРОВАТЬ БИЛД", y, 28, colL, function()
     end
     copyBuild(sel)
 end, true)
-y = y + 32
-
-mkButton("ЛУЧШИЙ БИЛД", y, 28, colL, function()
+stripBtn("ЛУЧШИЙ", 0.56, 2, 0.14, -2, function()
     local list = listBuilders()
     if #list == 0 then
         setStatus("Никто не строил", THEME.Danger)
@@ -2321,10 +2352,8 @@ mkButton("ЛУЧШИЙ БИЛД", y, 28, colL, function()
     end
     dd.setOptions(list)
     copyBuild(list[1])
-end)
-y = y + 32
-
-mkButton("ОЧИСТИТЬ МОЮ ЗОНУ", y, 24, colL, function()
+end, false)
+stripBtn("ОЧИСТИТЬ", 0.70, 2, 0.16, -2, function()
     if State.building then return end
     State.stopBuild = false
     setStatus("Чищу зону...")
@@ -2332,44 +2361,48 @@ mkButton("ОЧИСТИТЬ МОЮ ЗОНУ", y, 24, colL, function()
         local n = clearZone()
         setStatus("Удалено блоков: " .. n, THEME.Ok)
     end)
-end)
-y = y + 28
-
-mkButton("СТОП", y, 24, colL, function()
+end, false)
+stripBtn("СТОП", 0.86, 2, 0.14, -2, function()
     State.stopBuild = true
     setStatus("Останавливаю...", THEME.Danger)
-end)
-
-local ySecR = mkSectionHead("НАСТРОЙКИ", 0, colR)
-mkToggle("Свойства (отвертка)", ySecR + 2, colR,
-    function() return State.copyProps end,
-    function(v) State.copyProps = v end)
-mkToggle("Механизмы (поршни/моторы)", ySecR + 28, colR,
-    function() return State.copyMech end,
-    function(v) State.copyMech = v end)
-mkToggle("Покупать недостающие блоки", ySecR + 54, colR,
-    function() return State.buyMissing end,
-    function(v) State.buyMissing = v end)
-mkToggle("Заменять блоки, которых нет", ySecR + 80, colR,
-    function() return State.replaceBlocks end,
-    function(v) State.replaceBlocks = v end)
-mkSlider("Задержка блока", ySecR + 108, colR, 0.05, 1.0,
-    function() return State.blockDelay end,
-    function(v) State.blockDelay = v end)
+end, false)
 
 local statusLabel = new("TextLabel", {
-    Size = UDim2.new(1, 0, 0, 28),
-    Position = UDim2.new(0, 0, 1, -30),
+    Size = UDim2.new(1, 0, 0, 34),
+    Position = UDim2.new(0, 0, 0, 30),
     BackgroundColor3 = THEME.Panel,
     Text = "Готов",
     TextColor3 = THEME.Text,
-    TextSize = 11,
+    TextSize = 10,
     Font = Enum.Font.Gotham,
     BorderSizePixel = 0,
     TextWrapped = true,
-}, pageBuild)
+}, buildStrip)
 corner(statusLabel, 8)
 State.statusLabel = statusLabel
+
+local setCol = new("Frame", {
+    Size = UDim2.new(1, -16, 1, -12),
+    Position = UDim2.fromOffset(8, 6),
+    BackgroundTransparency = 1,
+}, pageBuild)
+
+local ySecR = mkSectionHead("НАСТРОЙКИ КОПИРОВАНИЯ", 0, setCol)
+mkToggle("Свойства (отвертка)", ySecR + 2, setCol,
+    function() return State.copyProps end,
+    function(v) State.copyProps = v end)
+mkToggle("Механизмы (поршни/моторы)", ySecR + 28, setCol,
+    function() return State.copyMech end,
+    function(v) State.copyMech = v end)
+mkToggle("Покупать недостающие блоки", ySecR + 54, setCol,
+    function() return State.buyMissing end,
+    function(v) State.buyMissing = v end)
+mkToggle("Заменять блоки, которых нет", ySecR + 80, setCol,
+    function() return State.replaceBlocks end,
+    function(v) State.replaceBlocks = v end)
+mkSlider("Задержка блока", ySecR + 108, setCol, 0.05, 1.0,
+    function() return State.blockDelay end,
+    function(v) State.blockDelay = v end)
 
 local function refreshBuildPlayers()
     local list = listBuilders()
