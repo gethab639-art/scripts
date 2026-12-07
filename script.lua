@@ -190,17 +190,17 @@ local function waitAlive()
 end
 
 local THEME = {
-    Bg      = Color3.fromRGB(20, 15, 10),
-    Main    = Color3.fromRGB(28, 21, 14),
-    Panel   = Color3.fromRGB(38, 29, 19),
-    Accent  = Color3.fromRGB(255, 140, 40),
-    Accent2 = Color3.fromRGB(255, 195, 75),
+    Bg      = Color3.fromRGB(22, 19, 8),
+    Main    = Color3.fromRGB(32, 27, 10),
+    Panel   = Color3.fromRGB(46, 39, 14),
+    Accent  = Color3.fromRGB(255, 214, 66),
+    Accent2 = Color3.fromRGB(255, 240, 150),
     Gold    = Color3.fromRGB(255, 200, 70),
     Danger  = Color3.fromRGB(255, 85, 95),
     Ok      = Color3.fromRGB(90, 230, 130),
-    Text    = Color3.fromRGB(248, 242, 232),
-    Dim     = Color3.fromRGB(170, 152, 132),
-    Outline = Color3.fromRGB(78, 58, 38),
+    Text    = Color3.fromRGB(250, 246, 230),
+    Dim     = Color3.fromRGB(196, 180, 132),
+    Outline = Color3.fromRGB(112, 95, 38),
 }
 
 local function setStatus(txt, color)
@@ -208,6 +208,9 @@ local function setStatus(txt, color)
     if State.statusLabel then
         State.statusLabel.Text = txt
         State.statusLabel.TextColor3 = color or THEME.Text
+    end
+    if State.statusDot then
+        State.statusDot.BackgroundColor3 = color or THEME.Ok
     end
 end
 
@@ -320,8 +323,8 @@ local iconBtn = new("TextButton", {
     AutoButtonColor = true,
 }, gui)
 corner(iconBtn, 10)
-gradient(iconBtn, Color3.fromRGB(160, 85, 20), Color3.fromRGB(45, 30, 14), 90)
-stroke(iconBtn, THEME.Accent, 0.25, 1.5)
+gradient(iconBtn, Color3.fromRGB(150, 118, 26), Color3.fromRGB(55, 45, 12), 90)
+stroke(iconBtn, THEME.Accent, 0.15, 2)
 
 local function getScreenSize()
     local s = Vector2.new(1280, 720)
@@ -349,7 +352,7 @@ local win = new("Frame", {
 }, gui)
 corner(win, 12)
 gradient(win, THEME.Main, THEME.Bg, 115)
-stroke(win, THEME.Accent, 0.35, 1.5)
+stroke(win, THEME.Accent, 0.2, 2)
 
 local topBar = new("Frame", {
     Size = UDim2.new(1, 0, 0, 38),
@@ -357,7 +360,7 @@ local topBar = new("Frame", {
     BorderSizePixel = 0,
 }, win)
 corner(topBar, 12)
-local topGrad = gradient(topBar, Color3.fromRGB(66, 44, 20), THEME.Bg, 0)
+local topGrad = gradient(topBar, Color3.fromRGB(98, 80, 24), THEME.Bg, 0)
 new("Frame", {
     Size = UDim2.new(1, 0, 0, 14),
     Position = UDim2.new(0, 0, 1, -14),
@@ -413,20 +416,36 @@ local btnClose = new("TextButton", {
 }, topBar)
 corner(btnClose, 7)
 
-local statusLabel = new("TextLabel", {
+local statusCard = new("Frame", {
     Size = UDim2.new(1, -390, 1, -8),
     Position = UDim2.new(0, 262, 0, 4),
+    BackgroundColor3 = THEME.Bg,
+    BorderSizePixel = 0,
+    ClipsDescendants = true,
+}, topBar)
+corner(statusCard, 6)
+stroke(statusCard, THEME.Accent, 0.25, 1.2)
+local statusDot = new("Frame", {
+    Size = UDim2.fromOffset(6, 6),
+    Position = UDim2.new(0, 6, 0.5, -3),
+    BackgroundColor3 = THEME.Ok,
+    BorderSizePixel = 0,
+}, statusCard)
+corner(statusDot, 3)
+State.statusDot = statusDot
+local statusLabel = new("TextLabel", {
+    Size = UDim2.new(1, -22, 1, 0),
+    Position = UDim2.new(0, 17, 0, 0),
     BackgroundTransparency = 1,
     Text = "Готов",
     TextColor3 = THEME.Dim,
     TextSize = 9,
     Font = Enum.Font.Gotham,
-    BorderSizePixel = 0,
     TextWrapped = true,
     TextTruncate = Enum.TextTruncate.AtEnd,
     TextXAlignment = Enum.TextXAlignment.Left,
     TextYAlignment = Enum.TextYAlignment.Center,
-}, topBar)
+}, statusCard)
 State.statusLabel = statusLabel
 
 local tabRow = new("Frame", {
@@ -480,6 +499,7 @@ local function mkTabBtn(txt, xFrac, tabName)
         ZIndex = 2,
     }, tabRow)
     corner(b, 7)
+    stroke(b, THEME.Outline, 0.25, 1)
     tabBtns[tabName] = b
     return b
 end
@@ -643,7 +663,7 @@ local function mkMiniDropdown(parent, options, default, cb, width, pos, onOpen)
         ZIndex = 20,
     }, parent)
     corner(row, 5)
-    stroke(row, THEME.Outline, 0.3, 1)
+    stroke(row, THEME.Accent, 0.2, 1.5)
     local list = new("ScrollingFrame", {
         Size = UDim2.new(0, 230, 0, 160),
         Position = UDim2.fromOffset(0, 26),
@@ -657,6 +677,7 @@ local function mkMiniDropdown(parent, options, default, cb, width, pos, onOpen)
         ZIndex = 21,
     }, row)
     corner(list, 6)
+    stroke(list, THEME.Accent, 0.35, 1)
     new("UIListLayout", { Padding = UDim.new(0, 2), SortOrder = Enum.SortOrder.LayoutOrder }, list)
     local open = false
     local function rebuild()
@@ -728,7 +749,7 @@ local viewport = new("ViewportFrame", {
     LightColor = Color3.fromRGB(255, 255, 255),
 }, pageAnalyze)
 corner(viewport, 10)
-stroke(viewport, THEME.Accent, 0.45, 1.5)
+stroke(viewport, THEME.Accent, 0.3, 2)
 
 local worldModel = new("WorldModel", {}, viewport)
 local cam = new("Camera", {}, viewport)
@@ -745,8 +766,8 @@ local function clearViewport()
 end
 
 local function drawLink(a, b)
-    local pa = a:FindFirstChild("PPart") and a.PPart.Position
-    local pb = b:FindFirstChild("PPart") and b.PPart.Position
+    local pa = a.Position
+    local pb = b.Position
     if not pa or not pb then return end
     local d = pb - pa
     local len = d.Magnitude
@@ -781,6 +802,20 @@ local function scanLinks(folder)
         end
         return nil
     end
+    local revMap = {}
+    for _, blk in ipairs(folder:GetChildren()) do
+        if blk:IsA("Model") and blk:FindFirstChild("PPart") then
+            for _, d in ipairs(blk:GetDescendants()) do
+                if d:IsA("ObjectValue") and d.Value and typeof(d.Value) == "Instance" then
+                    local up = idOfUp(d.Value)
+                    if up and up ~= blk then
+                        revMap[up] = revMap[up] or {}
+                        revMap[up][blk] = true
+                    end
+                end
+            end
+        end
+    end
     for _, ctrl in ipairs(folder:GetChildren()) do
         if ctrl:IsA("Model") and ctrl:FindFirstChild("PPart")
             and (CONTROLLER_NAMES[ctrl.Name]
@@ -797,17 +832,10 @@ local function scanLinks(folder)
                     end
                 end
             end
-            for _, blk in ipairs(folder:GetChildren()) do
-                if blk ~= ctrl and not connected[blk] then
-                    for _, d in ipairs(blk:GetDescendants()) do
-                        if d:IsA("ObjectValue") and d.Value then
-                            local v = d.Value
-                            if v == ctrl or (typeof(v) == "Instance" and v:IsDescendantOf(ctrl)) then
-                                connected[blk] = true
-                                break
-                            end
-                        end
-                    end
+            local rev = revMap[ctrl]
+            if rev then
+                for blk in pairs(rev) do
+                    if blk ~= ctrl then connected[blk] = true end
                 end
             end
             for blk in pairs(connected) do
@@ -862,20 +890,43 @@ local function renderBuild(folder, zoneObj, filterName)
     camDist = radius / math.tan(math.rad(35)) * 1.1 + 2
     local cloneMap = {}
     for _, m in ipairs(models) do
-        local clone = nil
-        pcall(function() clone = m:Clone() end)
-        if clone then
-            local cpp = clone:FindFirstChild("PPart")
-            if cpp then
-                local cf = cpp.CFrame
-                local pos = cf.Position - center
-                cpp.CFrame = CFrame.new(pos) * (cf - cf.Position)
+        local pp = m.PPart
+        local proxy = nil
+        pcall(function()
+            local cf = pp.CFrame
+            local rel = CFrame.new(cf.Position - center) * (cf - cf.Position)
+            if TWO_PART[m.Name] or m.Name == "Piston" then
+                local full = m:Clone()
+                if full then
+                    local cpp = full:FindFirstChild("PPart")
+                    if cpp then
+                        cpp.CFrame = rel
+                        full.Parent = worldModel
+                        proxy = cpp
+                    else
+                        full:Destroy()
+                    end
+                end
+            else
+                proxy = pp:Clone()
+                if proxy then
+                    proxy.Anchored = true
+                    proxy.CanCollide = false
+                    proxy.CanTouch = false
+                    proxy.CanQuery = false
+                    proxy.CFrame = rel
+                    for _, d in ipairs(proxy:GetChildren()) do
+                        if d:IsA("WeldConstraint") or d:IsA("Weld") or d:IsA("Motor6D") then d:Destroy() end
+                    end
+                    proxy.Parent = worldModel
+                end
             end
-            pcall(function() clone.Parent = worldModel end)
-        end
-        cloneMap[m] = clone
+        end)
+        cloneMap[m] = proxy
     end
-    for _, l in ipairs(scanLinks(folder)) do
+    local links = scanLinks(folder)
+    for i, l in ipairs(links) do
+        if i > 200 then break end
         local ca = cloneMap[l.ctrl]
         local cb = cloneMap[l.tgt]
         if ca and cb then drawLink(ca, cb) end
@@ -994,7 +1045,7 @@ local function fillTypeList(counts, colors)
             TextTruncate = Enum.TextTruncate.AtEnd,
         }, rowF)
         new("TextLabel", {
-            Size = UDim2.new(0, 38, 0, 18),
+            Size = UDim2.fromOffset(38, 18),
             Position = UDim2.new(1, -40, 0, 0),
             BackgroundTransparency = 1,
             Text = pct .. "%",
@@ -1040,9 +1091,9 @@ end
 local function scheduleLive(plrName)
     if livePending then return end
     livePending = true
-    task.delay(0.6, function()
+    task.delay(1.5, function()
         livePending = false
-        if curAnalyzed == plrName then
+        if win.Visible and curAnalyzed == plrName then
             pcall(analyzePlayer, plrName)
         end
     end)
@@ -1124,12 +1175,13 @@ end
 
 trackConn(RunService.RenderStepped:Connect(function(dt)
     if not win.Visible then return end
+    pcall(function()
+        topGrad.Rotation = (os.clock() * 40) % 360
+    end)
+    if not pageAnalyze.Visible then return end
     yaw = yaw + dt * 0.5
     pcall(function()
         cam.CFrame = CFrame.fromEulerAnglesYXZ(-0.4, yaw, 0) * CFrame.new(0, 0, camDist)
-    end)
-    pcall(function()
-        topGrad.Rotation = (os.clock() * 40) % 360
     end)
 end))
 
@@ -2866,6 +2918,7 @@ local function stripBtn(txt, xF, xO, wF, wO, cb, isPrimary)
         ClipsDescendants = true,
     }, buildStrip)
     corner(b, 8)
+    stroke(b, THEME.Outline, 0.2, 1)
     if isPrimary then gradient(b, THEME.Accent, THEME.Accent2, 0) end
     trackConn(b.MouseButton1Click:Connect(cb))
     return b
