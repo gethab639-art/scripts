@@ -679,8 +679,8 @@ local function renderBuild(folder, zoneObj, filterName)
         if m:IsA("Model") and m:FindFirstChild("PPart") and (not filterName or m.Name == filterName) then
             if zoneCF then
                 local rel = zoneCF:PointToObjectSpace(m.PPart.Position)
-                local half = zoneSize / 2 + Vector3.new(5, 5, 5)
-                if math.abs(rel.X) <= half.X and math.abs(rel.Y) <= half.Y and math.abs(rel.Z) <= half.Z then
+                local half = zoneSize / 2 + Vector3.new(5, 0, 5)
+                if math.abs(rel.X) <= half.X and math.abs(rel.Z) <= half.Z then
                     table.insert(models, m)
                 end
             else
