@@ -459,7 +459,16 @@ stroke(tabRow, THEME.Outline, 0.15, 1)
 
 new("Frame", {
     Size = UDim2.new(0, 1, 1, -12),
-    Position = UDim2.new(0.5, -0.5, 0, 6),
+    Position = UDim2.new(0.3333, -0.5, 0, 6),
+    BackgroundColor3 = THEME.Outline,
+    BackgroundTransparency = 0.2,
+    BorderSizePixel = 0,
+    ZIndex = 2,
+}, tabRow)
+
+new("Frame", {
+    Size = UDim2.new(0, 1, 1, -12),
+    Position = UDim2.new(0.6666, -0.5, 0, 6),
     BackgroundColor3 = THEME.Outline,
     BackgroundTransparency = 0.2,
     BorderSizePixel = 0,
@@ -483,11 +492,17 @@ local pageBuild = new("Frame", {
     Visible = false,
 }, pageArea)
 
+local pageSaves = new("Frame", {
+    Size = UDim2.new(1, 0, 1, 0),
+    BackgroundTransparency = 1,
+    Visible = false,
+}, pageArea)
+
 local tabBtns = {}
 local function mkTabBtn(txt, xFrac, tabName)
     local b = new("TextButton", {
-        Size = UDim2.new(0.5, -6, 1, -8),
-        Position = UDim2.new(xFrac, xFrac == 0 and 2 or 4, 0, 4),
+        Size = UDim2.new(0.3333, -5, 1, -8),
+        Position = UDim2.new(xFrac, xFrac == 0 and 2 or 3, 0, 4),
         BackgroundTransparency = 1,
         Text = txt,
         TextColor3 = THEME.Dim,
@@ -505,7 +520,10 @@ local function mkTabBtn(txt, xFrac, tabName)
 end
 
 mkTabBtn("АНАЛИЗ-БИЛД", 0, "analyze")
-mkTabBtn("НАСТРОЙКИ", 0.5, "build")
+mkTabBtn("НАСТРОЙКИ", 0.3333, "build")
+mkTabBtn("СЕЙВЫ", 0.6666, "saves")
+
+local refreshSavesDrop = nil
 
 local function selectTab(name)
     for tabName, btn in pairs(tabBtns) do
@@ -520,10 +538,13 @@ local function selectTab(name)
     end
     pageAnalyze.Visible = (name == "analyze")
     pageBuild.Visible = (name == "build")
+    pageSaves.Visible = (name == "saves")
+    if name == "saves" and refreshSavesDrop then pcall(refreshSavesDrop) end
 end
 
 trackConn(tabBtns.analyze.MouseButton1Click:Connect(function() selectTab("analyze") end))
 trackConn(tabBtns.build.MouseButton1Click:Connect(function() selectTab("build") end))
+trackConn(tabBtns.saves.MouseButton1Click:Connect(function() selectTab("saves") end))
 
 local minimized = false
 trackConn(btnMin.MouseButton1Click:Connect(function()
@@ -1678,6 +1699,39 @@ local function phasePlace(entries, myZone, theirZone)
     end
 
     local before = snapBefore()
+
+    local function reconcileByPosition(list)
+        local f = ownBlocksFolder()
+        if not f then return end
+        local newBlocks = {}
+        for _, m in ipairs(f:GetChildren()) do
+            if m:IsA("Model") and m:FindFirstChild("PPart") and not before[m] then
+                table.insert(newBlocks, m)
+            end
+        end
+        if #newBlocks == 0 then return end
+        local used = {}
+        for _, entry in ipairs(list) do
+            if not entry.placed and entry.targetCF then
+                local tp = entry.targetCF.Position
+                local best, bestD = nil, 0.5
+                for _, m in ipairs(newBlocks) do
+                    if not used[m] then
+                        local d = (m.PPart.Position - tp).Magnitude
+                        if d < bestD then
+                            bestD = d
+                            best = m
+                        end
+                    end
+                end
+                if best then
+                    used[best] = true
+                    entry.placed = best
+                end
+            end
+        end
+    end
+
     local firedAll = 0
     for gi, bName in ipairs(order) do
         if State.stopBuild then break end
@@ -1701,9 +1755,24 @@ local function phasePlace(entries, myZone, theirZone)
     end
 
     if not State.stopBuild and #failed > 0 then
+        setStatus("Сверяю поставленное...")
+        reconcileByPosition(failed)
+        placed = 0
+        failed = {}
+        for _, entry in ipairs(entries) do
+            if entry.placed then
+                placed = placed + 1
+            else
+                table.insert(failed, entry)
+            end
+        end
+    end
+
+    if not State.stopBuild and #failed > 0 then
         setStatus("Достройка турбо: " .. #failed .. " блоков")
         turboFire(failed, before, "Достройка")
         if not State.stopBuild then matchNew(before, failed) end
+        if not State.stopBuild then reconcileByPosition(failed) end
         placed = 0
         failed = {}
         for _, entry in ipairs(entries) do
@@ -1728,6 +1797,7 @@ local function phasePlace(entries, myZone, theirZone)
             local still = {}
             local fi = 0
             local failsRow = 0
+            local ownedNow = getOwned()
             for _, entry in ipairs(failed) do
                 if State.stopBuild then break end
                 local chNow = player.Character
@@ -1741,14 +1811,14 @@ local function phasePlace(entries, myZone, theirZone)
                 end
                 fi = fi + 1
                 setStatus("Достройка " .. fi .. "/" .. #failed)
-                local b = placeOne(entry, myZone, relOf, getOwned(), nil)
+                local b = placeOne(entry, myZone, relOf, ownedNow, nil)
                 if b then
                     entry.placed = b
                     placed = placed + 1
                     failsRow = 0
                 else
-                    if fallbackName and fallbackName ~= entry.name and getBlockAmount(fallbackName, getOwned()) > 0 then
-                        b = placeOne(entry, myZone, relOf, getOwned(), fallbackName)
+                    if fallbackName and fallbackName ~= entry.name and getBlockAmount(fallbackName, ownedNow) > 0 then
+                        b = placeOne(entry, myZone, relOf, ownedNow, fallbackName)
                         if b then
                             entry.placed = b
                             placed = placed + 1
@@ -2817,6 +2887,78 @@ local function listBuilders()
     return list
 end
 
+local function runBuildPipeline(entries, myZone, theirZone)
+    local okM, missing = pcall(planMissing, entries)
+    if not okM or not missing then missing = {} end
+    local missCount = 0
+    for _ in pairs(missing) do missCount = missCount + 1 end
+    if missCount > 0 then
+        local missParts = {}
+        for name, cnt in pairs(missing) do
+            table.insert(missParts, name .. " x" .. cnt)
+        end
+        table.sort(missParts)
+        setStatus("Не хватает: " .. table.concat(missParts, ", "))
+        task.wait(0.3)
+        local okD, still = pcall(phaseDupe, missing)
+        if not okD or not still then still = {} end
+        local stillN = 0
+        for _ in pairs(still) do stillN = stillN + 1 end
+        if stillN > 0 then
+            if State.replaceBlocks then
+                setStatus(stillN .. " видов не задюпалось — заменю другими")
+            else
+                setStatus(stillN .. " видов не хватило после дюпа", THEME.Danger)
+            end
+        else
+            setStatus("Все блоки на месте!", THEME.Ok)
+        end
+    end
+
+    local okP, placed, failed = pcall(phasePlace, entries, myZone, theirZone)
+    if not okP then
+        placed, failed = 0, {}
+    end
+    setStatus("Поставлено " .. placed .. "/" .. #entries)
+    if State.stopBuild then
+        setStatus("Остановлено. Поставлено " .. placed, THEME.Danger)
+        return
+    end
+
+    if not State.stopBuild and State.copyProps then
+        setStatus("Масштаб...")
+        pcall(phaseScale, entries)
+        setStatus("Краска...")
+        pcall(phasePaint, entries)
+        setStatus("Свойства...")
+        pcall(phaseProps, entries)
+        setStatus("Пружины/верёвки...")
+        pcall(phaseConstraintProps, entries)
+        setStatus("Коллизия...")
+        pcall(phaseCollision, entries)
+    end
+
+    if not State.stopBuild then
+        setStatus("Якоря верёвок...")
+        pcall(fixTwoPartAnchors, entries)
+    end
+
+    if not State.stopBuild and State.copyMech then
+        setStatus("Механизмы...")
+        local okB, b = pcall(phaseBinds, entries)
+        setStatus("Биндов: " .. (okB and b or 0))
+        pcall(phaseActivate, entries)
+    end
+
+    local leftN = 0
+    for _ in pairs(failed or {}) do leftN = leftN + 1 end
+    if leftN > 0 then
+        setStatus("Готово. Блоков не хватило: " .. leftN, THEME.Danger)
+    else
+        setStatus("Готово! Поставлено " .. placed .. " блоков", THEME.Ok)
+    end
+end
+
 local function copyBuild(plrName)
     if State.building then
         setStatus("Копирование уже идёт, жми СТОП", THEME.Danger)
@@ -2861,75 +3003,7 @@ local function copyBuild(plrName)
         end
 
         setStatus("Прочитал " .. #entries .. " блоков")
-        local okM, missing = pcall(planMissing, entries)
-        if not okM or not missing then missing = {} end
-        local missCount = 0
-        for _ in pairs(missing) do missCount = missCount + 1 end
-        if missCount > 0 then
-            local missParts = {}
-            for name, cnt in pairs(missing) do
-                table.insert(missParts, name .. " x" .. cnt)
-            end
-            table.sort(missParts)
-            setStatus("Не хватает: " .. table.concat(missParts, ", "))
-            task.wait(0.3)
-            local okD, still = pcall(phaseDupe, missing)
-            if not okD or not still then still = {} end
-            local stillN = 0
-            for _ in pairs(still) do stillN = stillN + 1 end
-            if stillN > 0 then
-                if State.replaceBlocks then
-                    setStatus(stillN .. " видов не задюпалось — заменю другими")
-                else
-                    setStatus(stillN .. " видов не хватило после дюпа", THEME.Danger)
-                end
-            else
-                setStatus("Все блоки на месте!", THEME.Ok)
-            end
-        end
-
-        local okP, placed, failed = pcall(phasePlace, entries, myZone, theirZone)
-        if not okP then
-            placed, failed = 0, {}
-        end
-        setStatus("Поставлено " .. placed .. "/" .. #entries)
-        if State.stopBuild then
-            setStatus("Остановлено. Поставлено " .. placed, THEME.Danger)
-            return
-        end
-
-        if not State.stopBuild and State.copyProps then
-            setStatus("Масштаб...")
-            pcall(phaseScale, entries)
-            setStatus("Краска...")
-            pcall(phasePaint, entries)
-            setStatus("Свойства...")
-            pcall(phaseProps, entries)
-            setStatus("Пружины/верёвки...")
-            pcall(phaseConstraintProps, entries)
-            setStatus("Коллизия...")
-            pcall(phaseCollision, entries)
-        end
-
-        if not State.stopBuild then
-            setStatus("Якоря верёвок...")
-            pcall(fixTwoPartAnchors, entries)
-        end
-
-        if not State.stopBuild and State.copyMech then
-            setStatus("Механизмы...")
-            local okB, b = pcall(phaseBinds, entries)
-            setStatus("Биндов: " .. (okB and b or 0))
-            pcall(phaseActivate, entries)
-        end
-
-        local leftN = 0
-        for _ in pairs(failed or {}) do leftN = leftN + 1 end
-        if leftN > 0 then
-            setStatus("Готово. Блоков не хватило: " .. leftN, THEME.Danger)
-        else
-            setStatus("Готово! Поставлено " .. placed .. " блоков", THEME.Ok)
-        end
+        runBuildPipeline(entries, myZone, theirZone)
         end)
         if not okAll then
             setStatus("Сбой копирования: " .. tostring(errAll), THEME.Danger)
@@ -3147,6 +3221,449 @@ mkSlider("Макс блоков за копию", ySecR + 176, setCol, 100, 1500
 mkSlider("Пачка очистки зоны", ySecR + 208, setCol, 10, 80,
     function() return State.clearBatch end,
     function(v) State.clearBatch = math.floor(v + 0.5) end)
+
+local SAVE_DIR = "BABFT_STUDIO_SAVES"
+
+local function savesFsOK()
+    return typeof(writefile) == "function"
+        and typeof(readfile) == "function"
+        and typeof(isfile) == "function"
+end
+
+local function sanitizeSaveName(raw)
+    local s = tostring(raw or "")
+    s = string.gsub(s, "^%s+", "")
+    s = string.gsub(s, "%s+$", "")
+    s = string.gsub(s, "[%c/\\:%*%?\"<>|]", "_")
+    if #s > 40 then s = string.sub(s, 1, 40) end
+    return s
+end
+
+local function savePathOf(name)
+    return SAVE_DIR .. "/" .. name .. ".babft"
+end
+
+local function ensureSaveDir()
+    pcall(function()
+        if typeof(isfolder) == "function" and typeof(makefolder) == "function" and not isfolder(SAVE_DIR) then
+            makefolder(SAVE_DIR)
+        end
+    end)
+    pcall(function()
+        if not isfile(SAVE_DIR .. "/index.txt") then
+            writefile(SAVE_DIR .. "/index.txt", "")
+        end
+    end)
+end
+
+local function listSaves()
+    local names = {}
+    if not savesFsOK() then return names end
+    ensureSaveDir()
+    local ok, txt = pcall(function() return readfile(SAVE_DIR .. "/index.txt") end)
+    if ok and type(txt) == "string" then
+        for line in string.gmatch(txt, "[^\r\n]+") do
+            local nm = sanitizeSaveName(line)
+            if nm ~= "" then
+                local dup = false
+                for _, ex in ipairs(names) do
+                    if ex == nm then dup = true break end
+                end
+                local okE, exists = pcall(function() return isfile(savePathOf(nm)) end)
+                if okE and exists and not dup then table.insert(names, nm) end
+            end
+        end
+    end
+    table.sort(names)
+    return names
+end
+
+local function writeSaveIndex(names)
+    pcall(function()
+        writefile(SAVE_DIR .. "/index.txt", table.concat(names, "\n"))
+    end)
+end
+
+local function cfToArray(cf)
+    local ok, a, b, c, d, e, f, g, h, i, j, k, l = pcall(function()
+        return cf:GetComponents()
+    end)
+    if not ok then return nil end
+    return { a, b, c, d, e, f, g, h, i, j, k, l }
+end
+
+local function cfFromArray(t)
+    if type(t) ~= "table" or #t < 12 then return nil end
+    return CFrame.new(t[1], t[2], t[3], t[4], t[5], t[6], t[7], t[8], t[9], t[10], t[11], t[12])
+end
+
+local function jsonEncodeSave(data)
+    local ok, s = pcall(function()
+        return game:GetService("HttpService"):JSONEncode(data)
+    end)
+    if ok then return s end
+    return nil
+end
+
+local function jsonDecodeSave(txt)
+    local ok, d = pcall(function()
+        return game:GetService("HttpService"):JSONDecode(txt)
+    end)
+    if ok then return d end
+    return nil
+end
+
+local function serializeOwnBuild()
+    local myZone = zoneOf(player)
+    if not myZone then return nil, "Не нашёл СВОЮ зону (TeamColor: " .. teamNameOf(player) .. ")" end
+    if not ownBlocksFolder() then return nil, "Нет папки блоков" end
+    setStatus("Читаю свою постройку...")
+    local ok, entries = pcall(readBuild, player.Name)
+    if not ok or type(entries) ~= "table" or #entries == 0 then
+        return nil, "В зоне нет блоков"
+    end
+    local zoneCF = zoneCFOfZone(myZone)
+    local out = {}
+    for _, e in ipairs(entries) do
+        local rel = nil
+        pcall(function() rel = zoneCF:ToObjectSpace(e.cf) end)
+        if rel then
+            local row = {
+                id = e.id,
+                name = e.name,
+                cf = cfToArray(rel),
+                secCF = nil,
+                size = { e.size.X, e.size.Y, e.size.Z },
+                color = { e.color.R, e.color.G, e.color.B },
+                transparency = e.transparency,
+                cancollide = e.cancollide,
+                anchored = e.anchored,
+                bools = e.bools,
+                nums = e.nums,
+                binds = {},
+            }
+            if e.secCF then
+                local srel = nil
+                pcall(function() srel = zoneCF:ToObjectSpace(e.secCF) end)
+                if srel then row.secCF = cfToArray(srel) end
+            end
+            for _, r in ipairs(e.binds or {}) do
+                table.insert(row.binds, { r[1], r[2], r[3] })
+            end
+            table.insert(out, row)
+        end
+    end
+    if #out == 0 then return nil, "Не смог упаковать блоки" end
+    return out, nil
+end
+
+local function deserializeBuild(data)
+    if type(data) ~= "table" or type(data[1]) ~= "table" then return nil end
+    local myZone = zoneOf(player)
+    if not myZone then return nil end
+    local zoneCF = zoneCFOfZone(myZone)
+    local oldToNew = {}
+    local eByRow = {}
+    local entries = {}
+    for i, row in ipairs(data) do
+        if type(row) == "table" and type(row.name) == "string" then
+            local rel = cfFromArray(row.cf)
+            if rel then
+                local sz = row.size
+                local col = row.color
+                if type(sz) ~= "table" or #sz < 3 then sz = { 2, 2, 2 } end
+                if type(col) ~= "table" or #col < 3 then col = { 1, 1, 1 } end
+                local e = {
+                    id = i,
+                    name = row.name,
+                    cf = zoneCF * rel,
+                    secCF = nil,
+                    size = Vector3.new(sz[1], sz[2], sz[3]),
+                    color = Color3.new(col[1], col[2], col[3]),
+                    transparency = tonumber(row.transparency) or 0,
+                    cancollide = row.cancollide ~= false,
+                    anchored = row.anchored == true,
+                    bools = {},
+                    nums = {},
+                    binds = {},
+                }
+                if type(row.bools) == "table" then
+                    for k, v in pairs(row.bools) do e.bools[k] = v end
+                end
+                if type(row.nums) == "table" then
+                    for k, v in pairs(row.nums) do e.nums[k] = v end
+                end
+                local srel = cfFromArray(row.secCF)
+                if srel then e.secCF = zoneCF * srel end
+                oldToNew[tonumber(row.id) or i] = i
+                eByRow[i] = e
+                table.insert(entries, e)
+            end
+        end
+    end
+    for i, row in ipairs(data) do
+        local e = eByRow[i]
+        if e and type(row.binds) == "table" then
+            for _, r in ipairs(row.binds) do
+                if type(r) == "table" and #r >= 3 then
+                    local newId = oldToNew[tonumber(r[1])]
+                    if newId then
+                        table.insert(e.binds, { newId, tostring(r[2]), tonumber(r[3]) or -1 })
+                    end
+                end
+            end
+        end
+    end
+    return entries
+end
+
+local function saveOwnBuild(rawName)
+    local name = sanitizeSaveName(rawName)
+    if name == "" then
+        setStatus("Введи название постройки в поле на вкладке СЕЙВЫ", THEME.Danger)
+        return
+    end
+    if not savesFsOK() then
+        setStatus("Экзекьютор не умеет сохранять файлы (нет writefile)", THEME.Danger)
+        return
+    end
+    if State.building then
+        setStatus("Стройка идёт, жми СТОП", THEME.Danger)
+        return
+    end
+    local data, err = serializeOwnBuild()
+    if not data then
+        setStatus("Сейв не удался: " .. tostring(err), THEME.Danger)
+        return
+    end
+    local txt = jsonEncodeSave(data)
+    if not txt then
+        setStatus("Ошибка упаковки сейва", THEME.Danger)
+        return
+    end
+    ensureSaveDir()
+    local okW = pcall(function()
+        writefile(savePathOf(name), txt)
+    end)
+    if not okW then
+        setStatus("Не смог записать файл сейва", THEME.Danger)
+        return
+    end
+    local names = listSaves()
+    local found = false
+    for _, n in ipairs(names) do
+        if n == name then found = true break end
+    end
+    if not found then table.insert(names, name) end
+    writeSaveIndex(names)
+    setStatus("Сохранил \"" .. name .. "\" (" .. #data .. " блоков)", THEME.Ok)
+    if refreshSavesDrop then pcall(refreshSavesDrop) end
+end
+
+local function buildFromSave(rawName)
+    local name = sanitizeSaveName(rawName)
+    if name == "" then
+        setStatus("Выбери сейв в списке на вкладке СЕЙВЫ", THEME.Danger)
+        return
+    end
+    if State.building then
+        setStatus("Стройка уже идёт, жми СТОП", THEME.Danger)
+        return
+    end
+    if not savesFsOK() then
+        setStatus("Экзекьютор не умеет читать файлы (нет readfile)", THEME.Danger)
+        return
+    end
+    local path = savePathOf(name)
+    local okF, exists = pcall(function() return isfile(path) end)
+    if not (okF and exists) then
+        setStatus("Файл сейва не найден: " .. name, THEME.Danger)
+        return
+    end
+    local okR, txt = pcall(function() return readfile(path) end)
+    if not okR or type(txt) ~= "string" then
+        setStatus("Не смог прочитать сейв", THEME.Danger)
+        return
+    end
+    local data = jsonDecodeSave(txt)
+    local entries = nil
+    if data then entries = deserializeBuild(data) end
+    if not entries or #entries == 0 then
+        setStatus("Сейв пустой или битый", THEME.Danger)
+        return
+    end
+    local myZone = zoneOf(player)
+    if not myZone then
+        setStatus("Не нашёл СВОЮ зону (TeamColor: " .. teamNameOf(player) .. ")", THEME.Danger)
+        return
+    end
+    State.building = true
+    State.stopBuild = false
+    State.seen = snapshotOwn()
+    task.spawn(function()
+        local okAll, errAll = pcall(function()
+        setStatus("Беру BuildingTool...")
+        getTool("BuildingTool")
+        setStatus("Строю из сейва \"" .. name .. "\" (" .. #entries .. " блоков)...")
+        runBuildPipeline(entries, myZone, myZone)
+        end)
+        if not okAll then
+            setStatus("Сбой стройки из сейва: " .. tostring(errAll), THEME.Danger)
+        end
+        State.building = false
+    end)
+end
+
+local function deleteSave(rawName)
+    local name = sanitizeSaveName(rawName)
+    if name == "" then
+        setStatus("Выбери сейв в списке на вкладке СЕЙВЫ", THEME.Danger)
+        return
+    end
+    if not savesFsOK() then
+        setStatus("Экзекьютор не умеет удалять файлы", THEME.Danger)
+        return
+    end
+    if typeof(delfile) == "function" then
+        pcall(function() delfile(savePathOf(name)) end)
+    end
+    local names = {}
+    for _, n in ipairs(listSaves()) do
+        if n ~= name then table.insert(names, n) end
+    end
+    writeSaveIndex(names)
+    setStatus("Удалил сейв \"" .. name .. "\"", THEME.Ok)
+    if refreshSavesDrop then pcall(refreshSavesDrop) end
+end
+
+local selectedSave = nil
+
+local savesY = mkSectionHead("СОХРАНИТЬ СВОЮ ПОСТРОЙКУ", 0, pageSaves)
+
+new("TextLabel", {
+    Size = UDim2.new(1, -124, 0, 16),
+    Position = UDim2.new(0, 0, 0, savesY + 2),
+    BackgroundTransparency = 1,
+    Text = "Название постройки:",
+    TextColor3 = THEME.Text,
+    TextSize = 11,
+    Font = Enum.Font.Gotham,
+    TextXAlignment = Enum.TextXAlignment.Left,
+}, pageSaves)
+
+local saveNameBox = new("TextBox", {
+    Size = UDim2.new(1, -124, 0, 26),
+    Position = UDim2.new(0, 0, 0, savesY + 22),
+    BackgroundColor3 = THEME.Bg,
+    Text = "",
+    PlaceholderText = "Напиши название и жми СОХРАНИТЬ",
+    PlaceholderColor3 = THEME.Dim,
+    TextColor3 = THEME.Text,
+    TextSize = 12,
+    Font = Enum.Font.Gotham,
+    ClearTextOnFocus = false,
+    TextXAlignment = Enum.TextXAlignment.Left,
+}, pageSaves)
+corner(saveNameBox, 7)
+stroke(saveNameBox, THEME.Accent, 0.15, 1.5)
+
+local savesSaveBtn = new("TextButton", {
+    Size = UDim2.new(0, 116, 0, 26),
+    Position = UDim2.new(1, -116, 0, savesY + 22),
+    BackgroundColor3 = THEME.Accent,
+    Text = "СОХРАНИТЬ",
+    TextColor3 = THEME.Bg,
+    TextSize = 11,
+    Font = Enum.Font.GothamBold,
+    BorderSizePixel = 0,
+    AutoButtonColor = true,
+    ClipsDescendants = true,
+}, pageSaves)
+corner(savesSaveBtn, 7)
+gradient(savesSaveBtn, THEME.Accent, THEME.Accent2, 0)
+trackConn(savesSaveBtn.MouseButton1Click:Connect(function()
+    saveOwnBuild(saveNameBox.Text)
+end))
+
+local savesY2 = mkSectionHead("ПОСТРОИТЬ ИЗ СЕЙВА", savesY + 58, pageSaves)
+
+local savesDrop = mkMiniDropdown(pageSaves, { "нет сейвов" }, "-", function(sel)
+    selectedSave = sel
+end, 300, UDim2.new(0, 0, 0, savesY2), function()
+    local names = listSaves()
+    if #names == 0 then names = { "нет сейвов" } end
+    pcall(function() savesDrop:Set(names) end)
+end)
+
+local savesBuildBtn = new("TextButton", {
+    Size = UDim2.new(0.5, -4, 0, 28),
+    Position = UDim2.new(0, 0, 0, savesY2 + 32),
+    BackgroundColor3 = THEME.Accent,
+    Text = "ПОСТРОИТЬ",
+    TextColor3 = THEME.Bg,
+    TextSize = 12,
+    Font = Enum.Font.GothamBold,
+    BorderSizePixel = 0,
+    AutoButtonColor = true,
+    ClipsDescendants = true,
+}, pageSaves)
+corner(savesBuildBtn, 8)
+gradient(savesBuildBtn, THEME.Accent, THEME.Accent2, 0)
+trackConn(savesBuildBtn.MouseButton1Click:Connect(function()
+    buildFromSave(selectedSave)
+end))
+
+local savesDelBtn = new("TextButton", {
+    Size = UDim2.new(0.5, -4, 0, 28),
+    Position = UDim2.new(1, 0, 0, savesY2 + 32),
+    BackgroundColor3 = THEME.Panel,
+    Text = "УДАЛИТЬ",
+    TextColor3 = THEME.Danger,
+    TextSize = 12,
+    Font = Enum.Font.GothamBold,
+    BorderSizePixel = 0,
+    AutoButtonColor = true,
+    ClipsDescendants = true,
+}, pageSaves)
+corner(savesDelBtn, 8)
+stroke(savesDelBtn, THEME.Danger, 0.3, 1)
+trackConn(savesDelBtn.MouseButton1Click:Connect(function()
+    deleteSave(selectedSave)
+end))
+
+new("TextLabel", {
+    Size = UDim2.new(1, 0, 0, 44),
+    Position = UDim2.new(0, 0, 0, savesY2 + 68),
+    BackgroundTransparency = 1,
+    Text = "Сейвы живут между перезапусками игры и скрипта (папка BABFT_STUDIO_SAVES в экзекуторе). ПОСТРОИТЬ ставит сохранённую постройку в твою зону с нуля.",
+    TextColor3 = THEME.Dim,
+    TextSize = 10,
+    Font = Enum.Font.Gotham,
+    TextWrapped = true,
+    TextXAlignment = Enum.TextXAlignment.Left,
+    TextYAlignment = Enum.TextYAlignment.Top,
+}, pageSaves)
+
+refreshSavesDrop = function()
+    local names = listSaves()
+    if #names == 0 then names = { "нет сейвов" } end
+    selectedSave = names[1]
+    pcall(function() savesDrop:Set(names) end)
+end
+
+if not savesFsOK() then
+    new("TextLabel", {
+        Size = UDim2.new(1, 0, 0, 30),
+        Position = UDim2.new(0, 0, 1, -34),
+        BackgroundTransparency = 1,
+        Text = "Экзекьютор не поддерживает writefile — сейвы работать не будут",
+        TextColor3 = THEME.Danger,
+        TextSize = 10,
+        Font = Enum.Font.Gotham,
+        TextWrapped = true,
+        TextXAlignment = Enum.TextXAlignment.Left,
+    }, pageSaves)
+end
 
 trackConn(Players.PlayerAdded:Connect(function()
     task.wait(1)
