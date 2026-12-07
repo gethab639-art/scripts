@@ -1982,6 +1982,98 @@ local function phaseBuy(missing)
     return still
 end
 
+local function dupeBlockScale(name, need)
+    local myZone = zoneOf(player)
+    if not myZone then return false end
+    local bt = getTool("BuildingTool")
+    local placeRF = bt and bt:FindFirstChild("RF")
+    if not placeRF then return false end
+    local have = getBlockAmount(name)
+    if have < 1 then
+        buyBlock(name, 1)
+        have = getBlockAmount(name)
+        if have < 1 then return false end
+    end
+    local f = ownBlocksFolder()
+    if not f then return false end
+    local beforeMap = {}
+    for _, m in ipairs(f:GetChildren()) do beforeMap[m] = true end
+    local okPlace = pcall(function()
+        placeRF:InvokeServer(name, have, myZone, CFrame.new(0, 2, 0), true, true)
+    end)
+    if not okPlace then return false end
+    local dupBlock = nil
+    local t0 = os.clock()
+    while os.clock() - t0 < 4 do
+        for _, m in ipairs(f:GetChildren()) do
+            if m:IsA("Model") and m.Name == name and not beforeMap[m] and m:FindFirstChild("PPart") then
+                dupBlock = m
+                break
+            end
+        end
+        if dupBlock then break end
+        task.wait(0.05)
+    end
+    if not dupBlock then return false end
+    local st = getTool("ScalingTool")
+    local scaleRF = st and st:FindFirstChild("RF")
+    if not scaleRF then return false end
+    local dupeSize = Vector3.new(251.79899597168, 1.1754999560161e-38, 298.99996948242)
+    pcall(function()
+        if math.abs(myZone.CFrame.LookVector.X) > 0.5 then
+            dupeSize = Vector3.new(298.99996948242, 1.1754999560161e-38, 251.79899597168)
+        end
+    end)
+    local dupeCF = nil
+    pcall(function()
+        dupeCF = CFrame.new(myZone.Position.X, -3.0000000054978e38, myZone.Position.Z, 1, 0, 0, 0, 1, 0, 0, 0, 1)
+    end)
+    if not dupeCF then return false end
+    local calls = math.max(1, math.ceil((need - have) / 4) + 1)
+    for i = 1, calls do
+        task.spawn(function()
+            pcall(function() scaleRF:InvokeServer(dupBlock, dupeSize, dupeCF) end)
+        end)
+        task.wait(0.03)
+    end
+    local got = false
+    local t1 = os.clock()
+    while os.clock() - t1 < 3 do
+        if getBlockAmount(name) > have then
+            got = true
+            break
+        end
+        task.wait(0.1)
+    end
+    pcall(function()
+        local dt = getTool("DeleteTool") or getTool("DeletingTool")
+        local delRF = dt and dt:FindFirstChild("RF")
+        if delRF and dupBlock.Parent then delRF:InvokeServer(dupBlock) end
+    end)
+    return got
+end
+
+local function phaseDupe(missing)
+    if next(missing) == nil then return {} end
+    local still = {}
+    local total = 0
+    for _ in pairs(missing) do total = total + 1 end
+    local i = 0
+    for name, cnt in pairs(missing) do
+        i = i + 1
+        if State.stopBuild then
+            still[name] = cnt
+        else
+            setStatus("Дюпаю " .. name .. " +" .. cnt .. " (" .. i .. "/" .. total .. ")")
+            pcall(dupeBlockScale, name, cnt)
+            local have = getBlockAmount(name)
+            if have < cnt then still[name] = cnt - have end
+            task.wait(0.15)
+        end
+    end
+    return still
+end
+
 local function clearZone()
     local f = ownBlocksFolder()
     if not f then return 0 end
@@ -2091,9 +2183,21 @@ local function copyBuild(plrName)
         local missCount = 0
         for _ in pairs(missing) do missCount = missCount + 1 end
         if missCount > 0 then
-            setStatus("Не хватает блоков: " .. missCount .. " видов")
-            local still = phaseBuy(missing)
+            local missParts = {}
+            for name, cnt in pairs(missing) do
+                table.insert(missParts, name .. " x" .. cnt)
+            end
+            table.sort(missParts)
+            setStatus("Не хватает: " .. table.concat(missParts, ", "))
+            task.wait(1.5)
+            local still = phaseDupe(missing)
             local stillN = 0
+            for _ in pairs(still) do stillN = stillN + 1 end
+            if stillN > 0 then
+                setStatus("Докупаю " .. stillN .. " видов...")
+                still = phaseBuy(still)
+            end
+            stillN = 0
             for _ in pairs(still) do stillN = stillN + 1 end
             if stillN > 0 then
                 if State.replaceBlocks then
@@ -2101,6 +2205,8 @@ local function copyBuild(plrName)
                 else
                     setStatus(stillN .. " видов не хватило", THEME.Danger)
                 end
+            else
+                setStatus("Все блоки на месте!", THEME.Ok)
             end
         end
 
@@ -2345,19 +2451,19 @@ mkToggle("Покупать недостающие блоки", ySecR + 54, setCo
 mkToggle("Заменять блоки, которых нет", ySecR + 80, setCol,
     function() return State.replaceBlocks end,
     function(v) State.replaceBlocks = v end)
-mkSlider("Задержка блока", ySecR + 108, setCol, 0.05, 1.0,
+mkSlider("Задержка блока", ySecR + 102, setCol, 0.05, 1.0,
     function() return State.blockDelay end,
     function(v) State.blockDelay = v end)
-mkSlider("Пачка ставки (турбо)", ySecR + 140, setCol, 20, 150,
+mkSlider("Пачка ставки (турбо)", ySecR + 134, setCol, 20, 150,
     function() return State.turboBatch end,
     function(v) State.turboBatch = math.floor(v + 0.5) end)
-mkSlider("Лимит паузы (GAP)", ySecR + 172, setCol, 40, 300,
+mkSlider("Лимит паузы (GAP)", ySecR + 166, setCol, 40, 300,
     function() return State.gap end,
     function(v) State.gap = math.floor(v + 0.5) end)
-mkSlider("Макс блоков за копию", ySecR + 204, setCol, 100, 1500,
+mkSlider("Макс блоков за копию", ySecR + 198, setCol, 100, 1500,
     function() return State.maxBlocks end,
     function(v) State.maxBlocks = math.floor(v + 0.5) end)
-mkSlider("Пачка очистки зоны", ySecR + 236, setCol, 10, 80,
+mkSlider("Пачка очистки зоны", ySecR + 230, setCol, 10, 80,
     function() return State.clearBatch end,
     function(v) State.clearBatch = math.floor(v + 0.5) end)
 
