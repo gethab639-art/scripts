@@ -1846,10 +1846,34 @@ local function phaseScale(entries)
     return n
 end
 
+local function readColor(b)
+    local c = nil
+    pcall(function() c = b.PPart.Color end)
+    return c
+end
+
+local function colorClose(c1, c2)
+    if not c1 or not c2 then return false end
+    return math.abs(c1.R - c2.R) <= 0.01
+        and math.abs(c1.G - c2.G) <= 0.01
+        and math.abs(c1.B - c2.B) <= 0.01
+end
+
+local function paintOne(paintRF, b, color)
+    local tries = {
+        function() paintRF:InvokeServer({ { b, color } }) end,
+        function() paintRF:InvokeServer({ { b, { color.R, color.G, color.B } } }) end,
+        function() paintRF:InvokeServer(b, color) end,
+    }
+    for _, fire in ipairs(tries) do
+        pcall(fire)
+        task.wait(0.1)
+        if colorClose(readColor(b), color) then return true end
+    end
+    return false
+end
+
 local function phasePaint(entries)
-    local pTool = getTool("PaintingTool")
-    local paintRF = pTool and pTool:FindFirstChild("RF")
-    if not paintRF then return 0 end
     local pairsList = {}
     for _, entry in ipairs(entries) do
         local b = entry.placed
@@ -1857,17 +1881,65 @@ local function phasePaint(entries)
             table.insert(pairsList, { b, entry.color })
         end
     end
+    local n = #pairsList
+    if n == 0 then return 0 end
+    local pTool = getTool("PaintingTool")
+    local paintRF = pTool and pTool:FindFirstChild("RF")
+    if not paintRF then return 0 end
     local done = 0
-    for i = 1, #pairsList, 100 do
+    local processed = 0
+    local singles = {}
+    for i = 1, n, 100 do
         if State.stopBuild then break end
+        local chNow = player.Character
+        if not (chNow and toolReady(chNow:FindFirstChild("PaintingTool"))) then
+            pTool = getTool("PaintingTool")
+            paintRF = pTool and pTool:FindFirstChild("RF")
+            if not paintRF then break end
+        end
         local chunk = {}
-        for j = i, math.min(i + 99, #pairsList) do
+        for j = i, math.min(i + 99, n) do
             chunk[#chunk + 1] = pairsList[j]
         end
         pcall(function() paintRF:InvokeServer(chunk) end)
-        done = done + #chunk
-        setStatus("Краска " .. done .. "/" .. #pairsList)
         task.wait(0.15)
+        for _, pr in ipairs(chunk) do
+            processed = processed + 1
+            if colorClose(readColor(pr[1]), pr[2]) then
+                done = done + 1
+            else
+                singles[#singles + 1] = pr
+            end
+        end
+        setStatus("Краска " .. processed .. "/" .. n)
+    end
+    for k, pr in ipairs(singles) do
+        if State.stopBuild then break end
+        if k % 20 == 0 then
+            local chNow = player.Character
+            if not (chNow and toolReady(chNow:FindFirstChild("PaintingTool"))) then
+                pTool = getTool("PaintingTool")
+                paintRF = pTool and pTool:FindFirstChild("RF")
+                if not paintRF then break end
+            end
+        end
+        if paintOne(paintRF, pr[1], pr[2]) then
+            done = done + 1
+        else
+            pcall(function()
+                pr[1].PPart.Color = pr[2]
+                for _, d in ipairs(pr[1]:GetDescendants()) do
+                    if d:IsA("BasePart") then d.Color = pr[2] end
+                end
+            end)
+        end
+        setStatus("Краска " .. processed .. "/" .. n .. " (докрашиваю)")
+        task.wait(0.03)
+    end
+    if done >= n then
+        setStatus("Краска " .. done .. "/" .. n, THEME.Ok)
+    else
+        setStatus("Краска " .. done .. "/" .. n)
     end
     return done
 end
