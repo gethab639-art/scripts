@@ -1336,7 +1336,7 @@ local function phasePlace(entries, myZone, theirZone)
     local placeRF = bt and bt:FindFirstChild("RF")
     local fired = 0
     if placeRF then
-        local BATCH = 25
+        local BATCH = 80
         for i, entry in ipairs(entries) do
             if State.stopBuild then break end
             if fired >= MAX_BLOCKS then break end
@@ -1358,17 +1358,28 @@ local function phasePlace(entries, myZone, theirZone)
             fired = fired + 1
             if fired % BATCH == 0 then
                 setStatus("Ставлю блоки " .. i .. "/" .. #entries)
-                task.wait(math.min(State.blockDelay, 0.5))
-            end
-            if fired % 400 == 0 then
-                task.wait(0.05)
+                RunService.Heartbeat:Wait()
             end
         end
     end
 
     if not State.stopBuild and fired > 0 then
         setStatus("Жду блоки от сервера...")
-        task.wait(1)
+        local t0 = os.clock()
+        local lastN = -1
+        while os.clock() - t0 < 2 and not State.stopBuild do
+            task.wait(0.1)
+            local f1 = ownBlocksFolder()
+            local n = 0
+            if f1 then
+                for _, m in ipairs(f1:GetChildren()) do
+                    if m:IsA("Model") and m:FindFirstChild("PPart") and not before[m] then n = n + 1 end
+                end
+            end
+            if n >= fired then break end
+            if n == lastN and os.clock() - t0 > 0.6 then break end
+            lastN = n
+        end
     end
 
     local newBlocks = {}
