@@ -1866,7 +1866,17 @@ local function phasePaint(entries)
 end
 
 local function transpStr(t)
+    return string.format("%g", math.floor(math.clamp(t, 0, 1) * 100 + 0.5) / 100)
+end
+
+local function pctStr(t)
     return tostring(math.floor(t * 100 + 0.5))
+end
+
+local function readTransp(b)
+    local cur = nil
+    pcall(function() cur = b.PPart.Transparency end)
+    return cur
 end
 
 local function setOtherPartsTransp(b, t)
@@ -1880,22 +1890,30 @@ local function setOtherPartsTransp(b, t)
 end
 
 local function applyTransparency(propRF, b, target)
-    local cur = nil
-    pcall(function() cur = b.PPart.Transparency end)
+    local cur = readTransp(b)
     if cur and math.abs(cur - target) <= 0.02 then
         setOtherPartsTransp(b, target)
         return
     end
     pcall(function() propRF:InvokeServer("Transparency", { b }, transpStr(target)) end)
     task.wait(0.12)
-    cur = nil
-    pcall(function() cur = b.PPart.Transparency end)
-    if not cur or math.abs(cur - target) > 0.02 then
-        local steps = math.ceil(target / 0.25)
-        for s = 1, steps do
-            pcall(function() propRF:InvokeServer("Transparency", { b }, transpStr(s * 0.25)) end)
-        end
-        task.wait(0.12)
+    cur = readTransp(b)
+    if cur and math.abs(cur - target) <= 0.02 then
+        setOtherPartsTransp(b, target)
+        return
+    end
+    pcall(function() propRF:InvokeServer("Transparency", { b }, pctStr(target)) end)
+    task.wait(0.12)
+    cur = readTransp(b)
+    if cur and math.abs(cur - target) <= 0.02 then
+        setOtherPartsTransp(b, target)
+        return
+    end
+    if cur and cur >= 0.99 and target < 0.99 then
+        pcall(function() propRF:InvokeServer("Transparency", { b }, transpStr(0)) end)
+        task.wait(0.1)
+        setOtherPartsTransp(b, 0)
+        return
     end
     setOtherPartsTransp(b, target)
 end
@@ -1986,11 +2004,14 @@ local function phaseProps(entries)
             pcall(function() propRF:InvokeServer("Transparency", chunk, key) end)
             n = n + #chunk
         end
-        setStatus("Прозрачность " .. key .. "%...")
+        setStatus("Прозрачность " .. pctStr(tonumber(key) or 0) .. "%...")
         task.wait(0.15)
         for _, entry in ipairs(g) do
             if State.stopBuild then break end
-            applyTransparency(propRF, entry.placed, entry.transparency)
+            local cur = readTransp(entry.placed)
+            if not cur or math.abs(cur - entry.transparency) > 0.02 then
+                applyTransparency(propRF, entry.placed, entry.transparency)
+            end
         end
     end
 
@@ -3190,7 +3211,7 @@ stroke(presetFast, THEME.Accent, 0.2, 1)
 
 local presetSlow = new("TextButton", {
     Size = UDim2.new(0.5, -6, 0, 28),
-    Position = UDim2.new(1, 0, 0, ySecR + 2),
+    Position = UDim2.new(0.5, 6, 0, ySecR + 2),
     BackgroundColor3 = THEME.Panel,
     Text = "МЕДЛЕННЫЙ БИЛД",
     TextColor3 = THEME.Text,
@@ -3583,29 +3604,29 @@ end
 
 local selectedSave = nil
 
-local savesY = mkSectionHead("СОХРАНИТЬ СВОЮ ПОСТРОЙКУ", 0, pageSaves)
+local savesY = mkSectionHead("СВОЙ СЕЙВ", 0, pageSaves)
 
 new("TextLabel", {
     Size = UDim2.new(1, -124, 0, 16),
     Position = UDim2.new(0, 0, 0, savesY + 2),
     BackgroundTransparency = 1,
-    Text = "Название постройки:",
-    TextColor3 = THEME.Text,
+    Text = "Название:",
+    TextColor3 = THEME.Dim,
     TextSize = 11,
     Font = Enum.Font.Gotham,
     TextXAlignment = Enum.TextXAlignment.Left,
 }, pageSaves)
 
 local saveNameBox = new("TextBox", {
-    Size = UDim2.new(1, -124, 0, 26),
-    Position = UDim2.new(0, 0, 0, savesY + 22),
-    BackgroundColor3 = THEME.Bg,
+    Size = UDim2.new(1, -124, 0, 28),
+    Position = UDim2.new(0, 0, 0, savesY + 20),
+    BackgroundColor3 = THEME.Main,
     Text = "",
-    PlaceholderText = "Напиши название и жми СОХРАНИТЬ",
+    PlaceholderText = "Название сейва",
     PlaceholderColor3 = THEME.Dim,
     TextColor3 = THEME.Text,
     TextSize = 12,
-    Font = Enum.Font.Gotham,
+    Font = Enum.Font.GothamBold,
     ClearTextOnFocus = false,
     TextXAlignment = Enum.TextXAlignment.Left,
 }, pageSaves)
@@ -3613,8 +3634,8 @@ corner(saveNameBox, 7)
 stroke(saveNameBox, THEME.Accent, 0.15, 1.5)
 
 local savesSaveBtn = new("TextButton", {
-    Size = UDim2.new(0, 116, 0, 26),
-    Position = UDim2.new(1, -116, 0, savesY + 22),
+    Size = UDim2.new(0, 116, 0, 28),
+    Position = UDim2.new(1, -116, 0, savesY + 20),
     BackgroundColor3 = THEME.Accent,
     Text = "СОХРАНИТЬ",
     TextColor3 = THEME.Bg,
@@ -3630,10 +3651,19 @@ trackConn(savesSaveBtn.MouseButton1Click:Connect(function()
     saveOwnBuild(saveNameBox.Text)
 end))
 
-local savesY2 = mkSectionHead("ПОСТРОИТЬ ИЗ СЕЙВА", savesY + 58, pageSaves)
+local savesY2 = mkSectionHead("МОИ СЕЙВЫ", savesY + 60, pageSaves)
 
-local savesDrop = mkMiniDropdown(pageSaves, { "нет сейвов" }, "-", function(sel)
+local savesDrop = nil
+
+local function syncNameBox(sel)
+    if type(sel) == "string" and sel ~= "" and sel ~= "нет сейвов" then
+        saveNameBox.Text = sel
+    end
+end
+
+savesDrop = mkMiniDropdown(pageSaves, { "нет сейвов" }, "-", function(sel)
     selectedSave = sel
+    syncNameBox(sel)
 end, 300, UDim2.new(0, 0, 0, savesY2), function()
     local names = listSaves()
     if #names == 0 then names = { "нет сейвов" } end
@@ -3641,12 +3671,12 @@ end, 300, UDim2.new(0, 0, 0, savesY2), function()
 end)
 
 local savesBuildBtn = new("TextButton", {
-    Size = UDim2.new(0.5, -4, 0, 28),
+    Size = UDim2.new(0.34, -4, 0, 28),
     Position = UDim2.new(0, 0, 0, savesY2 + 32),
     BackgroundColor3 = THEME.Accent,
     Text = "ПОСТРОИТЬ",
     TextColor3 = THEME.Bg,
-    TextSize = 12,
+    TextSize = 11,
     Font = Enum.Font.GothamBold,
     BorderSizePixel = 0,
     AutoButtonColor = true,
@@ -3655,32 +3685,59 @@ local savesBuildBtn = new("TextButton", {
 corner(savesBuildBtn, 8)
 gradient(savesBuildBtn, THEME.Accent, THEME.Accent2, 0)
 trackConn(savesBuildBtn.MouseButton1Click:Connect(function()
+    if not selectedSave or selectedSave == "нет сейвов" then
+        setStatus("Нет сейвов — сначала сохрани постройку", THEME.Danger)
+        return
+    end
     buildFromSave(selectedSave)
 end))
 
 local savesDelBtn = new("TextButton", {
-    Size = UDim2.new(0.5, -4, 0, 28),
-    Position = UDim2.new(1, 0, 0, savesY2 + 32),
+    Size = UDim2.new(0.33, -4, 0, 28),
+    Position = UDim2.new(0.34, 0, 0, savesY2 + 32),
     BackgroundColor3 = THEME.Panel,
     Text = "УДАЛИТЬ",
     TextColor3 = THEME.Danger,
-    TextSize = 12,
+    TextSize = 11,
     Font = Enum.Font.GothamBold,
     BorderSizePixel = 0,
     AutoButtonColor = true,
     ClipsDescendants = true,
 }, pageSaves)
 corner(savesDelBtn, 8)
-stroke(savesDelBtn, THEME.Danger, 0.3, 1)
+stroke(savesDelBtn, THEME.Danger, 0.25, 1.5)
 trackConn(savesDelBtn.MouseButton1Click:Connect(function()
+    if not selectedSave or selectedSave == "нет сейвов" then
+        setStatus("Нет сейва для удаления", THEME.Danger)
+        return
+    end
     deleteSave(selectedSave)
 end))
 
+local savesRefreshBtn = new("TextButton", {
+    Size = UDim2.new(0.33, -4, 0, 28),
+    Position = UDim2.new(0.67, 4, 0, savesY2 + 32),
+    BackgroundColor3 = THEME.Panel,
+    Text = "ОБНОВИТЬ",
+    TextColor3 = THEME.Accent2,
+    TextSize = 11,
+    Font = Enum.Font.GothamBold,
+    BorderSizePixel = 0,
+    AutoButtonColor = true,
+    ClipsDescendants = true,
+}, pageSaves)
+corner(savesRefreshBtn, 8)
+stroke(savesRefreshBtn, THEME.Outline, 0.25, 1)
+trackConn(savesRefreshBtn.MouseButton1Click:Connect(function()
+    if refreshSavesDrop then pcall(refreshSavesDrop) end
+    setStatus("Список сейвов обновлён", THEME.Ok)
+end))
+
 new("TextLabel", {
-    Size = UDim2.new(1, 0, 0, 44),
+    Size = UDim2.new(1, 0, 0, 60),
     Position = UDim2.new(0, 0, 0, savesY2 + 68),
     BackgroundTransparency = 1,
-    Text = "Сейвы живут между перезапусками игры и скрипта (папка BABFT_STUDIO_SAVES в экзекьюторе). ПОСТРОИТЬ ставит сохранённую постройку в твою зону с нуля.",
+    Text = "СОХРАНИТЬ пишет постройку из твоей зоны под именем из поля. Выбери сейв в списке — имя подставится в поле: СОХРАНИТЬ перезапишет его, УДАЛИТЬ сотрёт. ПОСТРОИТЬ ставит выбранный сейв в зону с нуля. Сейвы живут между перезапусками (папка BABFT_STUDIO_SAVES в экзекьюторе).",
     TextColor3 = THEME.Dim,
     TextSize = 10,
     Font = Enum.Font.Gotham,
@@ -3694,6 +3751,7 @@ refreshSavesDrop = function()
     if #names == 0 then names = { "нет сейвов" } end
     selectedSave = names[1]
     pcall(function() savesDrop:Set(names) end)
+    syncNameBox(selectedSave)
 end
 
 if not savesFsOK() then
