@@ -1597,21 +1597,37 @@ local function phaseScale(entries)
     local st = getTool("ScalingTool")
     local scaleRF = st and st:FindFirstChild("RF")
     if not scaleRF then return 0 end
-    local n = 0
+    local jobs = {}
     for _, entry in ipairs(entries) do
-        if State.stopBuild then break end
         local b = entry.placed
         if b and b:FindFirstChild("PPart") then
             local sz = entry.size
             if math.abs(sz.X - 2) > 0.05 or math.abs(sz.Y - 2) > 0.05 or math.abs(sz.Z - 2) > 0.05 then
-                pcall(function()
-                    scaleRF:InvokeServer(b, sz, entry.targetCF or entry.cf)
-                end)
-                n = n + 1
-                task.wait(State.blockDelay * 0.5)
+                jobs[#jobs + 1] = { b, sz, entry.targetCF or entry.cf }
             end
         end
     end
+    local n = #jobs
+    if n == 0 then return 0 end
+    local BATCH = 10
+    for i = 1, n, BATCH do
+        if State.stopBuild then break end
+        local chNow = player.Character
+        if not (chNow and chNow:FindFirstChild("ScalingTool")) then
+            st = getTool("ScalingTool")
+            scaleRF = st and st:FindFirstChild("RF")
+            if not scaleRF then break end
+        end
+        for j = i, math.min(i + BATCH - 1, n) do
+            local job = jobs[j]
+            task.spawn(function()
+                pcall(function() scaleRF:InvokeServer(job[1], job[2], job[3]) end)
+            end)
+        end
+        setStatus("Масштаб " .. math.min(i + BATCH - 1, n) .. "/" .. n)
+        RunService.Heartbeat:Wait()
+    end
+    if not State.stopBuild then task.wait(0.2) end
     return n
 end
 
