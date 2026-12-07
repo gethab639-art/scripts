@@ -1424,6 +1424,19 @@ local function readBuild(plrName)
     end)
 
     if State.copyMech then
+        local entryById = {}
+        for _, e in ipairs(entries) do entryById[e.id] = e end
+        local ovByBlock = {}
+        for _, blk in ipairs(folder:GetChildren()) do
+            local ovs = nil
+            for _, d in ipairs(blk:GetDescendants()) do
+                if d:IsA("ObjectValue") and d.Value then
+                    ovs = ovs or {}
+                    table.insert(ovs, d)
+                end
+            end
+            if ovs then ovByBlock[blk] = ovs end
+        end
         for _, ctrl in ipairs(folder:GetChildren()) do
             if ctrl:IsA("Model") and ctrl:FindFirstChild("PPart")
                 and (CONTROLLER_NAMES[ctrl.Name] or isSeatController(ctrl)) then
@@ -1441,14 +1454,12 @@ local function readBuild(plrName)
                         end
                     end
                     for _, blk in ipairs(folder:GetChildren()) do
-                        if blk ~= ctrl then
-                            for _, d in ipairs(blk:GetDescendants()) do
-                                if d:IsA("ObjectValue") and d.Value then
-                                    local v = d.Value
-                                    if v == ctrl or (typeof(v) == "Instance" and v:IsDescendantOf(ctrl)) then
-                                        connected[blk] = blockToId[blk]
-                                        break
-                                    end
+                        if blk ~= ctrl and ovByBlock[blk] then
+                            for _, d in ipairs(ovByBlock[blk]) do
+                                local v = d.Value
+                                if v == ctrl or (typeof(v) == "Instance" and v:IsDescendantOf(ctrl)) then
+                                    connected[blk] = blockToId[blk]
+                                    break
                                 end
                             end
                         end
@@ -1461,11 +1472,9 @@ local function readBuild(plrName)
                             local rk = tostring(tid) .. "|" .. p.port .. "|" .. tostring(key)
                             if not seenRow[rk] then
                                 seenRow[rk] = true
-                                for _, e in ipairs(entries) do
-                                    if e.id == cid then
-                                        table.insert(e.binds, { tid, p.port, key })
-                                        break
-                                    end
+                                local ce = entryById[cid]
+                                if ce then
+                                    table.insert(ce.binds, { tid, p.port, key })
                                 end
                             end
                         end
@@ -1624,7 +1633,7 @@ local function phasePlace(entries, myZone, theirZone)
         return fired
     end
 
-    local function matchNew(before)
+    local function matchNew(before, list)
         local newBlocks = {}
         local f1 = ownBlocksFolder()
         if f1 then
@@ -1635,7 +1644,7 @@ local function phasePlace(entries, myZone, theirZone)
             end
         end
         local usedMap = {}
-        for _, entry in ipairs(entries) do
+        for _, entry in ipairs(list or entries) do
             if State.stopBuild then break end
             if not entry.placed then
                 local tpos = entry.targetCF and entry.targetCF.Position
@@ -1677,7 +1686,7 @@ local function phasePlace(entries, myZone, theirZone)
         if budget <= 0 then break end
         local firedN = turboFire(g, before, "Ставлю " .. bName .. " " .. gi .. "/" .. #order, budget)
         firedAll = firedAll + firedN
-        if not State.stopBuild then matchNew(before) end
+        if not State.stopBuild then matchNew(before, g) end
         if firedN == 0 then break end
     end
 
@@ -1694,7 +1703,7 @@ local function phasePlace(entries, myZone, theirZone)
     if not State.stopBuild and #failed > 0 then
         setStatus("Достройка турбо: " .. #failed .. " блоков")
         turboFire(failed, before, "Достройка")
-        if not State.stopBuild then matchNew(before) end
+        if not State.stopBuild then matchNew(before, failed) end
         placed = 0
         failed = {}
         for _, entry in ipairs(entries) do
@@ -2838,6 +2847,9 @@ local function copyBuild(plrName)
     State.seen = snapshotOwn()
     task.spawn(function()
         local okAll, errAll = pcall(function()
+        setStatus("Беру BuildingTool...")
+        getTool("BuildingTool")
+        setStatus("Читаю постройку " .. plrName .. "...")
         local ok, entries = pcall(readBuild, plrName)
         if not ok then
             setStatus("Ошибка чтения постройки " .. plrName, THEME.Danger)
@@ -2860,7 +2872,7 @@ local function copyBuild(plrName)
             end
             table.sort(missParts)
             setStatus("Не хватает: " .. table.concat(missParts, ", "))
-            task.wait(1.5)
+            task.wait(0.3)
             local okD, still = pcall(phaseDupe, missing)
             if not okD or not still then still = {} end
             local stillN = 0
