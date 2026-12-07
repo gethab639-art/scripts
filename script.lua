@@ -28,7 +28,7 @@ local State = {
     conns      = {},
     turboBatch = 80,
     gap        = 120,
-    maxBlocks  = 500,
+    maxBlocks  = 1500,
     clearBatch = 40,
     lastAct    = os.clock(),
 }
@@ -1704,6 +1704,63 @@ local function phasePlace(entries, myZone, theirZone)
         end
     end
 
+    local passes = 0
+    while not State.stopBuild and #failed > 0 and passes < 2 do
+        passes = passes + 1
+        setStatus("Жду оставшиеся блоки от сервера...")
+        local tHold = os.clock()
+        while os.clock() - tHold < 1 and not State.stopBuild do
+            task.wait(0.1)
+        end
+        reconcileByPosition(failed)
+        placed = 0
+        failed = {}
+        for _, entry in ipairs(entries) do
+            if entry.placed then
+                placed = placed + 1
+            else
+                table.insert(failed, entry)
+            end
+        end
+        if #failed == 0 then break end
+        local retryGroups, retryOrder = {}, {}
+        for _, entry in ipairs(failed) do
+            if not retryGroups[entry.name] then
+                retryGroups[entry.name] = {}
+                retryOrder[#retryOrder + 1] = entry.name
+            end
+            table.insert(retryGroups[entry.name], entry)
+        end
+        for gi, bName in ipairs(retryOrder) do
+            if State.stopBuild then break end
+            setStatus("Доставляю " .. bName .. " (" .. #failed .. " шт)...")
+            local firedN = turboFire(retryGroups[bName], before, "Доставляю " .. bName .. " " .. gi .. "/" .. #retryOrder, State.maxBlocks)
+            if not State.stopBuild then matchNew(before, retryGroups[bName]) end
+            if firedN == 0 then break end
+        end
+        placed = 0
+        failed = {}
+        for _, entry in ipairs(entries) do
+            if entry.placed then
+                placed = placed + 1
+            else
+                table.insert(failed, entry)
+            end
+        end
+        if not State.stopBuild and #failed > 0 then
+            reconcileByPosition(failed)
+            placed = 0
+            failed = {}
+            for _, entry in ipairs(entries) do
+                if entry.placed then
+                    placed = placed + 1
+                else
+                    table.insert(failed, entry)
+                end
+            end
+        end
+    end
+
     return placed, failed
 end
 
@@ -3078,7 +3135,7 @@ mkSlider("Пачка ставки (турбо)", ySecR + 112, setCol, 20, 150,
 mkSlider("Лимит паузы (GAP)", ySecR + 144, setCol, 40, 300,
     function() return State.gap end,
     function(v) State.gap = math.floor(v + 0.5) end)
-mkSlider("Макс блоков за копию", ySecR + 176, setCol, 100, 1500,
+mkSlider("Макс блоков за копию", ySecR + 176, setCol, 100, 3000,
     function() return State.maxBlocks end,
     function(v) State.maxBlocks = math.floor(v + 0.5) end)
 mkSlider("Пачка очистки зоны", ySecR + 208, setCol, 10, 80,
@@ -3497,7 +3554,7 @@ new("TextLabel", {
     Size = UDim2.new(1, 0, 0, 44),
     Position = UDim2.new(0, 0, 0, savesY2 + 68),
     BackgroundTransparency = 1,
-    Text = "Сейвы живут между перезапусками игры и скрипта (папка BABFT_STUDIO_SAVES в экзекуторе). ПОСТРОИТЬ ставит сохранённую постройку в твою зону с нуля.",
+    Text = "Сейвы живут между перезапусками игры и скрипта (папка BABFT_STUDIO_SAVES в экзекьюторе). ПОСТРОИТЬ ставит сохранённую постройку в твою зону с нуля.",
     TextColor3 = THEME.Dim,
     TextSize = 10,
     Font = Enum.Font.Gotham,
