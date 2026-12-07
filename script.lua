@@ -21,7 +21,8 @@ end
 local State = {
     building   = false,
     stopBuild  = false,
-    blockDelay = 0.25,
+    blockDelay = 0.02,
+    buildMode  = "fast",
     copyProps  = true,
     copyMech   = true,
     replaceBlocks = true,
@@ -1543,6 +1544,9 @@ local function phasePlace(entries, myZone, theirZone)
                 bt = getTool("BuildingTool")
                 placeRF = bt and bt:FindFirstChild("RF")
                 if not placeRF then break end
+                if State.buildMode == "slow" then
+                    task.wait(0.1)
+                end
             end
             local bName = entry.name
             local amt = math.max(1, getBlockAmount(bName, owned))
@@ -1560,9 +1564,15 @@ local function phasePlace(entries, myZone, theirZone)
                 end)
             end)
             fired = fired + 1
+            if State.blockDelay > 0 then
+                task.wait(State.blockDelay)
+            end
             if fired % BATCH == 0 then
                 setStatus(label .. " " .. i .. "/" .. #list)
-                RunService.Heartbeat:Wait()
+                local hb = (State.buildMode == "slow") and 4 or 2
+                for _ = 1, hb do
+                    RunService.Heartbeat:Wait()
+                end
             end
             if fired % 10 == 0 then
                 local pending = fired + startN - countNew(before)
@@ -3021,47 +3031,80 @@ end
 
 local function mkSlider(txt, yPos, parent, minV, maxV, getF, setF)
     local row = new("Frame", {
-        Size = UDim2.new(1, 0, 0, 30),
+        Size = UDim2.new(1, 0, 0, 34),
         Position = UDim2.new(0, 0, 0, yPos),
         BackgroundTransparency = 1,
     }, parent)
-    local lbl = new("TextLabel", {
-        Size = UDim2.new(1, 0, 0, 13),
+    new("TextLabel", {
+        Size = UDim2.new(1, -60, 0, 14),
         BackgroundTransparency = 1,
-        Text = txt .. ": " .. string.format("%.2f", getF()),
+        Text = txt,
         TextColor3 = THEME.Dim,
         TextSize = 11,
         Font = Enum.Font.Gotham,
         TextXAlignment = Enum.TextXAlignment.Left,
     }, row)
+    local valLbl = new("TextLabel", {
+        Size = UDim2.new(0, 56, 0, 14),
+        Position = UDim2.new(1, -56, 0, 0),
+        BackgroundTransparency = 1,
+        Text = "",
+        TextColor3 = THEME.Accent2,
+        TextSize = 11,
+        Font = Enum.Font.GothamBold,
+        TextXAlignment = Enum.TextXAlignment.Right,
+    }, row)
     local bar = new("Frame", {
-        Size = UDim2.new(1, 0, 0, 8),
-        Position = UDim2.new(0, 0, 0, 18),
-        BackgroundColor3 = THEME.Outline,
+        Size = UDim2.new(1, -24, 0, 10),
+        Position = UDim2.new(0, 12, 0, 20),
+        BackgroundColor3 = THEME.Bg,
         BorderSizePixel = 0,
     }, row)
-    corner(bar, 4)
-    local fillW = (getF() - minV) / (maxV - minV)
+    corner(bar, 5)
+    stroke(bar, THEME.Outline, 0.15, 1)
     local fill = new("Frame", {
-        Size = UDim2.new(math.clamp(fillW, 0, 1), 0, 1, 0),
+        Size = UDim2.new(0.5, 0, 1, 0),
         BackgroundColor3 = THEME.Accent,
         BorderSizePixel = 0,
     }, bar)
-    corner(fill, 4)
+    corner(fill, 5)
+    gradient(fill, THEME.Accent, THEME.Accent2, 0)
+    local knob = new("Frame", {
+        Size = UDim2.fromOffset(16, 16),
+        Position = UDim2.new(0.5, -8, 0.5, -8),
+        BackgroundColor3 = THEME.Text,
+        BorderSizePixel = 0,
+        ZIndex = 2,
+    }, bar)
+    corner(knob, 8)
+    stroke(knob, THEME.Accent, 0.1, 1.5)
     local dragging = false
+    local function fmt(v)
+        if maxV - minV > 5 then
+            return tostring(math.floor(v + 0.5))
+        end
+        return string.format("%.2f", v)
+    end
+    local function draw()
+        local rel = (getF() - minV) / (maxV - minV)
+        rel = math.clamp(rel, 0, 1)
+        fill.Size = UDim2.new(rel, 0, 1, 0)
+        knob.Position = UDim2.new(rel, -8, 0.5, -8)
+        valLbl.Text = fmt(getF())
+    end
     local function upd(x)
         local rel = math.clamp((x - bar.AbsolutePosition.X) / bar.AbsoluteSize.X, 0, 1)
-        local v = minV + (maxV - minV) * rel
-        setF(v)
-        fill.Size = UDim2.new(rel, 0, 1, 0)
-        lbl.Text = txt .. ": " .. string.format("%.2f", v)
+        setF(minV + (maxV - minV) * rel)
+        draw()
     end
-    trackConn(bar.InputBegan:Connect(function(i)
+    local function begin(i)
         if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
             dragging = true
             upd(i.Position.X)
         end
-    end))
+    end
+    trackConn(bar.InputBegan:Connect(begin))
+    trackConn(knob.InputBegan:Connect(begin))
     trackConn(UserInput.InputEnded:Connect(function(i)
         if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
             dragging = false
@@ -3072,7 +3115,10 @@ local function mkSlider(txt, yPos, parent, minV, maxV, getF, setF)
             upd(i.Position.X)
         end
     end))
-    return row
+    draw()
+    return {
+        Refresh = draw,
+    }
 end
 
 stripBtn("КОПИРОВАТЬ", 0, 2, 0.34, -2, function()
@@ -3112,35 +3158,115 @@ local setCol = new("ScrollingFrame", {
     BackgroundTransparency = 1,
     ScrollBarThickness = 4,
     ScrollBarImageColor3 = THEME.Accent,
-    CanvasSize = UDim2.new(0, 0, 0, 300),
+    CanvasSize = UDim2.new(0, 0, 0, 340),
     BorderSizePixel = 0,
 }, pageBuild)
 
 local ySecR = mkSectionHead("НАСТРОЙКИ КОПИРОВАНИЯ", 0, setCol)
-mkToggle("Свойства (отвертка)", ySecR + 2, setCol,
+
+local modeSliders = {}
+
+local function refreshModeSliders()
+    for _, s in ipairs(modeSliders) do
+        s.Refresh()
+    end
+end
+
+local presetFast = new("TextButton", {
+    Size = UDim2.new(0.5, -6, 0, 28),
+    Position = UDim2.new(0, 0, 0, ySecR + 2),
+    BackgroundColor3 = THEME.Accent,
+    Text = "БЫСТРЫЙ БИЛД",
+    TextColor3 = THEME.Bg,
+    TextSize = 12,
+    Font = Enum.Font.GothamBold,
+    BorderSizePixel = 0,
+    AutoButtonColor = true,
+    ClipsDescendants = true,
+}, setCol)
+corner(presetFast, 8)
+gradient(presetFast, THEME.Accent, THEME.Accent2, 0)
+stroke(presetFast, THEME.Accent, 0.2, 1)
+
+local presetSlow = new("TextButton", {
+    Size = UDim2.new(0.5, -6, 0, 28),
+    Position = UDim2.new(1, 0, 0, ySecR + 2),
+    BackgroundColor3 = THEME.Panel,
+    Text = "МЕДЛЕННЫЙ БИЛД",
+    TextColor3 = THEME.Text,
+    TextSize = 12,
+    Font = Enum.Font.GothamBold,
+    BorderSizePixel = 0,
+    AutoButtonColor = true,
+    ClipsDescendants = true,
+}, setCol)
+corner(presetSlow, 8)
+stroke(presetSlow, THEME.Outline, 0.2, 1)
+
+local function applyMode(mode)
+    State.buildMode = mode
+    if mode == "slow" then
+        State.turboBatch = 20
+        State.gap = 40
+        State.blockDelay = 0.1
+    else
+        State.turboBatch = 60
+        State.gap = 100
+        State.blockDelay = 0.02
+    end
+    local fastOn = (mode == "fast")
+    presetFast.BackgroundColor3 = fastOn and THEME.Accent or THEME.Panel
+    presetSlow.BackgroundColor3 = fastOn and THEME.Panel or THEME.Accent
+    for _, d in ipairs(presetFast:GetChildren()) do
+        if d:IsA("UIGradient") then d:Destroy() end
+    end
+    for _, d in ipairs(presetSlow:GetChildren()) do
+        if d:IsA("UIGradient") then d:Destroy() end
+    end
+    if fastOn then
+        gradient(presetFast, THEME.Accent, THEME.Accent2, 0)
+    else
+        gradient(presetSlow, THEME.Accent, THEME.Accent2, 0)
+    end
+    refreshModeSliders()
+end
+
+trackConn(presetFast.MouseButton1Click:Connect(function()
+    if State.buildMode ~= "fast" then applyMode("fast") end
+end))
+trackConn(presetSlow.MouseButton1Click:Connect(function()
+    if State.buildMode ~= "slow" then applyMode("slow") end
+end))
+
+local yRow2 = ySecR + 34
+mkToggle("Свойства (отвертка)", yRow2, setCol,
     function() return State.copyProps end,
     function(v) State.copyProps = v end)
-mkToggle("Механизмы (поршни/моторы)", ySecR + 28, setCol,
+mkToggle("Механизмы (поршни/моторы)", yRow2 + 26, setCol,
     function() return State.copyMech end,
     function(v) State.copyMech = v end)
-mkToggle("Заменять блоки, которых нет", ySecR + 54, setCol,
+mkToggle("Заменять блоки, которых нет", yRow2 + 52, setCol,
     function() return State.replaceBlocks end,
     function(v) State.replaceBlocks = v end)
-mkSlider("Задержка блока", ySecR + 80, setCol, 0.05, 1.0,
+
+local ySl = yRow2 + 80
+table.insert(modeSliders, mkSlider("Задержка блока", ySl, setCol, 0, 0.5,
     function() return State.blockDelay end,
-    function(v) State.blockDelay = v end)
-mkSlider("Пачка ставки (турбо)", ySecR + 112, setCol, 20, 150,
+    function(v) State.blockDelay = v end))
+table.insert(modeSliders, mkSlider("Пачка ставки (турбо)", ySl + 34, setCol, 10, 150,
     function() return State.turboBatch end,
-    function(v) State.turboBatch = math.floor(v + 0.5) end)
-mkSlider("Лимит паузы (GAP)", ySecR + 144, setCol, 40, 300,
+    function(v) State.turboBatch = math.floor(v + 0.5) end))
+table.insert(modeSliders, mkSlider("Лимит паузы (GAP)", ySl + 68, setCol, 20, 300,
     function() return State.gap end,
-    function(v) State.gap = math.floor(v + 0.5) end)
-mkSlider("Макс блоков за копию", ySecR + 176, setCol, 100, 3000,
+    function(v) State.gap = math.floor(v + 0.5) end))
+table.insert(modeSliders, mkSlider("Макс блоков за копию", ySl + 102, setCol, 100, 3000,
     function() return State.maxBlocks end,
-    function(v) State.maxBlocks = math.floor(v + 0.5) end)
-mkSlider("Пачка очистки зоны", ySecR + 208, setCol, 10, 80,
+    function(v) State.maxBlocks = math.floor(v + 0.5) end))
+table.insert(modeSliders, mkSlider("Пачка очистки зоны", ySl + 136, setCol, 10, 80,
     function() return State.clearBatch end,
-    function(v) State.clearBatch = math.floor(v + 0.5) end)
+    function(v) State.clearBatch = math.floor(v + 0.5) end))
+
+applyMode("fast")
 
 local SAVE_DIR = "BABFT_STUDIO_SAVES"
 
