@@ -25,7 +25,6 @@ local State = {
     copyProps  = true,
     copyMech   = true,
     replaceBlocks = true,
-    seen       = {},
     conns      = {},
     turboBatch = 80,
     gap        = 120,
@@ -1241,14 +1240,6 @@ local function getBlockAmount(name, owned)
     return 0
 end
 
-local function bestOwnedBlock(owned)
-    local best, bestN = nil, 0
-    for name, amt in pairs(owned) do
-        if amt > bestN then best, bestN = name, amt end
-    end
-    return best, bestN
-end
-
 local function ownBlocksFolder()
     return blocksFolderOf(player.Name)
 end
@@ -1508,66 +1499,11 @@ local function readBuild(plrName)
     return entries
 end
 
-local function snapshotOwn(seen)
-    seen = seen or {}
-    local f = ownBlocksFolder()
-    if f then
-        for _, m in ipairs(f:GetChildren()) do
-            if m:IsA("Model") then seen[m] = true end
-        end
-    end
-    return seen
-end
-
-local function findNewBlock(seen, timeout)
-    local t0 = os.clock()
-    while os.clock() - t0 < (timeout or 0.45) do
-        local f = ownBlocksFolder()
-        if f then
-            for _, m in ipairs(f:GetChildren()) do
-                if m:IsA("Model") and m:FindFirstChild("PPart") and not seen[m] then
-                    seen[m] = true
-                    return m
-                end
-            end
-        end
-        task.wait(0.05)
-    end
-    return nil
-end
-
-local function placeOne(entry, myZone, relOf, owned, useName)
-    local bName = useName or entry.name
-    local amt = math.max(1, getBlockAmount(bName, owned))
-    local target = relOf(entry.cf)
-    entry.targetCF = target
-    local rel = myZone.CFrame:ToObjectSpace(target)
-    local bt = getTool("BuildingTool")
-    local placeRF = bt and bt:FindFirstChild("RF")
-    if not placeRF then return nil end
-    local anchored = entry.anchored
-
-    local secTarget = nil
-    if entry.secCF then
-        secTarget = relOf(entry.secCF)
-    end
-    local ok = pcall(function()
-        if secTarget then
-            placeRF:InvokeServer(bName, amt, myZone, nil, true, target, secTarget)
-        else
-            placeRF:InvokeServer(bName, amt, myZone, rel, true, true)
-        end
-    end)
-    if not ok then return nil end
-    return findNewBlock(State.seen, 0.45)
-end
-
 local function phasePlace(entries, myZone, theirZone)
     local base = zoneCFOfZone(myZone)
     local src = zoneCFOfZone(theirZone)
     local function relOf(cf) return base * src:ToObjectSpace(cf) end
     local owned = getOwned()
-    local fallbackName = State.replaceBlocks and bestOwnedBlock(owned) or nil
 
     local function countNew(before)
         local n = 0
@@ -1765,78 +1701,6 @@ local function phasePlace(entries, myZone, theirZone)
             else
                 table.insert(failed, entry)
             end
-        end
-    end
-
-    if not State.stopBuild and #failed > 0 then
-        setStatus("Достройка турбо: " .. #failed .. " блоков")
-        turboFire(failed, before, "Достройка")
-        if not State.stopBuild then matchNew(before, failed) end
-        if not State.stopBuild then reconcileByPosition(failed) end
-        placed = 0
-        failed = {}
-        for _, entry in ipairs(entries) do
-            if entry.placed then
-                placed = placed + 1
-            else
-                table.insert(failed, entry)
-            end
-        end
-    end
-
-    if not State.stopBuild and #failed > 0 then
-        local chT = player.Character
-        if not (chT and toolReady(chT:FindFirstChild("BuildingTool"))) then
-            getTool("BuildingTool")
-            chT = player.Character
-        end
-        if not (chT and toolReady(chT:FindFirstChild("BuildingTool"))) then
-            setStatus("BuildingTool не взялся — жми КОПИРОВАТЬ заново", THEME.Danger)
-        else
-            setStatus("Достройка: " .. #failed .. " блоков")
-            local still = {}
-            local fi = 0
-            local failsRow = 0
-            local ownedNow = getOwned()
-            for _, entry in ipairs(failed) do
-                if State.stopBuild then break end
-                local chNow = player.Character
-                if not (chNow and toolReady(chNow:FindFirstChild("BuildingTool"))) then
-                    getTool("BuildingTool")
-                    chNow = player.Character
-                    if not (chNow and toolReady(chNow:FindFirstChild("BuildingTool"))) then
-                        setStatus("BuildingTool отвалился — жми КОПИРОВАТЬ заново", THEME.Danger)
-                        break
-                    end
-                end
-                fi = fi + 1
-                setStatus("Достройка " .. fi .. "/" .. #failed)
-                local b = placeOne(entry, myZone, relOf, ownedNow, nil)
-                if b then
-                    entry.placed = b
-                    placed = placed + 1
-                    failsRow = 0
-                else
-                    if fallbackName and fallbackName ~= entry.name and getBlockAmount(fallbackName, ownedNow) > 0 then
-                        b = placeOne(entry, myZone, relOf, ownedNow, fallbackName)
-                        if b then
-                            entry.placed = b
-                            placed = placed + 1
-                            failsRow = 0
-                        end
-                    end
-                end
-                if not entry.placed then
-                    table.insert(still, entry)
-                    failsRow = failsRow + 1
-                    if failsRow >= 5 then
-                        setStatus("Сервер не принимает блоки — жми КОПИРОВАТЬ заново", THEME.Danger)
-                        break
-                    end
-                end
-                task.wait(State.blockDelay)
-            end
-            failed = still
         end
     end
 
@@ -2986,7 +2850,6 @@ local function copyBuild(plrName)
 
     State.building = true
     State.stopBuild = false
-    State.seen = snapshotOwn()
     task.spawn(function()
         local okAll, errAll = pcall(function()
         setStatus("Беру BuildingTool...")
@@ -3499,7 +3362,6 @@ local function buildFromSave(rawName)
     end
     State.building = true
     State.stopBuild = false
-    State.seen = snapshotOwn()
     task.spawn(function()
         local okAll, errAll = pcall(function()
         setStatus("Беру BuildingTool...")
@@ -3689,7 +3551,6 @@ end))
 trackConn(player:GetPropertyChangedSignal("Team"):Connect(function()
     task.wait(0.5)
     pcall(waitAlive)
-    State.seen = {}
     liveConns = {}
     pcall(backpackOf)
     setStatus("Сменил команду — зона и инструменты обновлены", THEME.Ok)
