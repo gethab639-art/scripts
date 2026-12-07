@@ -1707,30 +1707,58 @@ local function phasePlace(entries, myZone, theirZone)
     end
 
     if not State.stopBuild and #failed > 0 then
-        setStatus("Достройка: " .. #failed .. " блоков")
-        local still = {}
-        local fi = 0
-        for _, entry in ipairs(failed) do
-            if State.stopBuild then break end
-            fi = fi + 1
-            setStatus("Достройка " .. fi .. "/" .. #failed)
-            local b = placeOne(entry, myZone, relOf, getOwned(), nil)
-            if b then
-                entry.placed = b
-                placed = placed + 1
-            else
-                if fallbackName and fallbackName ~= entry.name and getBlockAmount(fallbackName, getOwned()) > 0 then
-                    b = placeOne(entry, myZone, relOf, getOwned(), fallbackName)
-                    if b then
-                        entry.placed = b
-                        placed = placed + 1
+        local chT = player.Character
+        if not (chT and toolReady(chT:FindFirstChild("BuildingTool"))) then
+            getTool("BuildingTool")
+            chT = player.Character
+        end
+        if not (chT and toolReady(chT:FindFirstChild("BuildingTool"))) then
+            setStatus("BuildingTool не взялся — жми КОПИРОВАТЬ заново", THEME.Danger)
+        else
+            setStatus("Достройка: " .. #failed .. " блоков")
+            local still = {}
+            local fi = 0
+            local failsRow = 0
+            for _, entry in ipairs(failed) do
+                if State.stopBuild then break end
+                local chNow = player.Character
+                if not (chNow and toolReady(chNow:FindFirstChild("BuildingTool"))) then
+                    getTool("BuildingTool")
+                    chNow = player.Character
+                    if not (chNow and toolReady(chNow:FindFirstChild("BuildingTool"))) then
+                        setStatus("BuildingTool отвалился — жми КОПИРОВАТЬ заново", THEME.Danger)
+                        break
                     end
                 end
+                fi = fi + 1
+                setStatus("Достройка " .. fi .. "/" .. #failed)
+                local b = placeOne(entry, myZone, relOf, getOwned(), nil)
+                if b then
+                    entry.placed = b
+                    placed = placed + 1
+                    failsRow = 0
+                else
+                    if fallbackName and fallbackName ~= entry.name and getBlockAmount(fallbackName, getOwned()) > 0 then
+                        b = placeOne(entry, myZone, relOf, getOwned(), fallbackName)
+                        if b then
+                            entry.placed = b
+                            placed = placed + 1
+                            failsRow = 0
+                        end
+                    end
+                end
+                if not entry.placed then
+                    table.insert(still, entry)
+                    failsRow = failsRow + 1
+                    if failsRow >= 5 then
+                        setStatus("Сервер не принимает блоки — жми КОПИРОВАТЬ заново", THEME.Danger)
+                        break
+                    end
+                end
+                task.wait(State.blockDelay)
             end
-            if not entry.placed then table.insert(still, entry) end
-            task.wait(State.blockDelay)
+            failed = still
         end
-        failed = still
     end
 
     return placed, failed
