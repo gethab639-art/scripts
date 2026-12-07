@@ -1867,7 +1867,7 @@ local function paintOne(paintRF, b, color)
     }
     for _, fire in ipairs(tries) do
         pcall(fire)
-        task.wait(0.1)
+        task.wait(0.12)
         if colorClose(readColor(b), color) then return true end
     end
     return false
@@ -1886,10 +1886,9 @@ local function phasePaint(entries)
     local pTool = getTool("PaintingTool")
     local paintRF = pTool and pTool:FindFirstChild("RF")
     if not paintRF then return 0 end
-    local done = 0
     local processed = 0
-    local singles = {}
-    for i = 1, n, 100 do
+    local retry = {}
+    for i = 1, n, 25 do
         if State.stopBuild then break end
         local chNow = player.Character
         if not (chNow and toolReady(chNow:FindFirstChild("PaintingTool"))) then
@@ -1897,23 +1896,21 @@ local function phasePaint(entries)
             paintRF = pTool and pTool:FindFirstChild("RF")
             if not paintRF then break end
         end
-        local chunk = {}
-        for j = i, math.min(i + 99, n) do
-            chunk[#chunk + 1] = pairsList[j]
-        end
-        pcall(function() paintRF:InvokeServer(chunk) end)
-        task.wait(0.15)
-        for _, pr in ipairs(chunk) do
+        for j = i, math.min(i + 24, n) do
+            local pr = pairsList[j]
+            pcall(function() paintRF:InvokeServer({ { pr[1], pr[2] } }) end)
             processed = processed + 1
-            if colorClose(readColor(pr[1]), pr[2]) then
-                done = done + 1
-            else
-                singles[#singles + 1] = pr
+        end
+        task.wait(0.25)
+        for j = i, math.min(i + 24, n) do
+            local pr = pairsList[j]
+            if not colorClose(readColor(pr[1]), pr[2]) then
+                retry[#retry + 1] = pr
             end
         end
         setStatus("Краска " .. processed .. "/" .. n)
     end
-    for k, pr in ipairs(singles) do
+    for k, pr in ipairs(retry) do
         if State.stopBuild then break end
         if k % 20 == 0 then
             local chNow = player.Character
@@ -1923,25 +1920,34 @@ local function phasePaint(entries)
                 if not paintRF then break end
             end
         end
-        if paintOne(paintRF, pr[1], pr[2]) then
-            done = done + 1
-        else
-            pcall(function()
-                pr[1].PPart.Color = pr[2]
-                for _, d in ipairs(pr[1]:GetDescendants()) do
-                    if d:IsA("BasePart") then d.Color = pr[2] end
-                end
-            end)
-        end
+        paintOne(paintRF, pr[1], pr[2])
         setStatus("Краска " .. processed .. "/" .. n .. " (докрашиваю)")
         task.wait(0.03)
     end
-    if done >= n then
-        setStatus("Краска " .. done .. "/" .. n, THEME.Ok)
-    else
-        setStatus("Краска " .. done .. "/" .. n)
+    local failed = {}
+    for _, pr in ipairs(pairsList) do
+        if not colorClose(readColor(pr[1]), pr[2]) then
+            failed[#failed + 1] = pr
+        end
     end
-    return done
+    if #failed > 0 and not State.stopBuild then
+        task.wait(1)
+        for _, pr in ipairs(failed) do
+            if State.stopBuild then break end
+            paintOne(paintRF, pr[1], pr[2])
+            task.wait(0.05)
+        end
+    end
+    local final = 0
+    for _, pr in ipairs(pairsList) do
+        if colorClose(readColor(pr[1]), pr[2]) then final = final + 1 end
+    end
+    if final >= n then
+        setStatus("Краска " .. final .. "/" .. n, THEME.Ok)
+    else
+        setStatus("Краска " .. final .. "/" .. n .. " сервер не принял", THEME.Danger)
+    end
+    return final
 end
 
 local function transpStr(t)
