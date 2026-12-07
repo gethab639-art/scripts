@@ -1277,7 +1277,6 @@ end
 local function readBuild(plrName)
     local folder = blocksFolderOf(plrName)
     if not folder then return nil end
-
     local entries = {}
     local blockToId = {}
     local idc = 0
@@ -3061,74 +3060,9 @@ trackConn(player:GetPropertyChangedSignal("Team"):Connect(function()
     pcall(refreshOptions)
 end))
 
-local sweepMoved = setmetatable({}, { __mode = "k" })
-local sweepHid = setmetatable({}, { __mode = "k" })
-local function sweepInvisibleInputs()
-    local scrW, scrH = 1280, 720
-    pcall(function()
-        local vp = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize
-        if vp then scrW, scrH = vp.X, vp.Y end
-    end)
-    local roots = {}
-    if guiParent then roots[guiParent] = true end
-    pcall(function()
-        local pg = player:FindFirstChild("PlayerGui")
-        if pg then roots[pg] = true end
-    end)
-    pcall(function() roots[game:GetService("CoreGui")] = true end)
-    local moved = 0
-    for root in pairs(roots) do
-        local all = {}
-        pcall(function()
-            for _, d in ipairs(root:GetDescendants()) do table.insert(all, d) end
-        end)
-        for _, d in ipairs(all) do
-            pcall(function()
-                if d:IsA("TextBox") and not sweepMoved[d] and not d:IsDescendantOf(gui)
-                    and d.Visible
-                    and d.BackgroundTransparency >= 0.99
-                    and d.Text == ""
-                    and d.PlaceholderText == ""
-                    and d.AbsoluteSize.X > scrW * 0.25
-                    and d.AbsoluteSize.Y > scrH * 0.25 then
-                    d.Position = UDim2.new(d.Position.X.Scale, d.Position.X.Offset - 100000, d.Position.Y.Scale, d.Position.Y.Offset - 100000)
-                    sweepMoved[d] = true
-                    moved = moved + 1
-                end
-            end)
-        end
-    end
-    if moved > 0 then
-        setStatus("Убрал невидимое поле ввода: " .. moved, THEME.Ok)
-    end
-end
-
-trackConn(UserInput.TextBoxFocused:Connect(function(tb)
-    pcall(function()
-        if not tb or tb:IsDescendantOf(gui) then return end
-        if tb:IsA("TextBox") and tb.Visible
-            and tb.BackgroundTransparency >= 0.99
-            and tb.Text == ""
-            and tb.PlaceholderText == "" then
-            sweepHid[tb] = true
-            tb.Visible = false
-            setStatus("Погасил невидимое поле ввода", THEME.Ok)
-            task.delay(0.2, function()
-                if sweepHid[tb] then
-                    sweepHid[tb] = nil
-                    pcall(function() tb.Visible = true end)
-                end
-            end)
-        end
-    end)
-end))
-
-pcall(sweepInvisibleInputs)
-
 task.spawn(function()
     while gui.Parent do
         task.wait(5)
-        pcall(sweepInvisibleInputs)
         if State.building and State.lastAct and os.clock() - State.lastAct > 120 then
             State.building = false
             setStatus("Копирование зависло — сброшено, жми КОПИРОВАТЬ заново", THEME.Danger)
