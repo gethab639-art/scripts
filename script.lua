@@ -4,7 +4,7 @@ if game.PlaceId ~= 537413528 then
 end
 
 pcall(function() if getgenv().BABFT_STUDIO_UNLOAD then getgenv().BABFT_STUDIO_UNLOAD() end end)
-warn("[STUDIO] стартую, версия v10...")
+warn("[STUDIO] стартую, версия v11...")
 
 local Players      = game:GetService("Players")
 local RunService   = game:GetService("RunService")
@@ -1885,7 +1885,7 @@ local function paintOne(paintRF, b, color)
     }
     for _, fire in ipairs(tries) do
         pcall(fire)
-        task.wait(0.08)
+        task.wait(0.05)
         if colorClose(readColor(b), color) then return true end
     end
     return false
@@ -1936,6 +1936,7 @@ local function phasePaint(entries)
     local function fireWave(list)
         for pass = 1, 3 do
             if State.stopBuild then break end
+            if not checkTool() then break end
             if not State.paintParallel then
                 for _, pr in ipairs(list) do
                     if State.stopBuild then break end
@@ -2015,7 +2016,7 @@ local function phasePaint(entries)
     end
     if #failed > 0 and not State.stopBuild then
         if not checkTool() then failed = {} end
-        task.wait(0.5)
+        task.wait(0.2)
         failed = fireWave(failed)
     end
     local final = 0
@@ -4075,4 +4076,4 @@ end)
 selectTab("analyze")
 win.Visible = true
 
-warn("[STUDIO] BABFT STUDIO v10 загружен " .. os.date("%H:%M:%S"))
+warn("[STUDIO] BABFT STUDIO v11 загружен " .. os.date("%H:%M:%S"))
