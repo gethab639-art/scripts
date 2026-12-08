@@ -4,7 +4,7 @@ if game.PlaceId ~= 537413528 then
 end
 
 pcall(function() if getgenv().BABFT_STUDIO_UNLOAD then getgenv().BABFT_STUDIO_UNLOAD() end end)
-warn("[STUDIO] стартую, версия v7...")
+warn("[STUDIO] стартую, версия v8...")
 
 local Players      = game:GetService("Players")
 local RunService   = game:GetService("RunService")
@@ -1915,34 +1915,35 @@ local function phasePaint(entries)
         return paintRF ~= nil
     end
     local function fireWave(list)
-        if State.paintParallel then
-            for _, pr in ipairs(list) do
-                if State.stopBuild then break end
-                local bb, cc = pr[1], pr[2]
-                task.spawn(function()
-                    pcall(function() paintRF:InvokeServer({ { bb, cc } }) end)
-                end)
+        for _ = 1, 3 do
+            if State.paintParallel then
+                for _, pr in ipairs(list) do
+                    if State.stopBuild then break end
+                    local bb, cc = pr[1], pr[2]
+                    task.spawn(function()
+                        pcall(function() paintRF:InvokeServer({ { bb, cc } }) end)
+                    end)
+                end
+                task.wait(State.paintWait)
+            else
+                for _, pr in ipairs(list) do
+                    if State.stopBuild then break end
+                    if not colorClose(readColor(pr[1]), pr[2]) then
+                        paintOne(paintRF, pr[1], pr[2])
+                    end
+                end
             end
-            task.wait(0.4)
+            local left = {}
             for _, pr in ipairs(list) do
                 if State.stopBuild then break end
                 if not colorClose(readColor(pr[1]), pr[2]) then
-                    paintOne(paintRF, pr[1], pr[2])
+                    left[#left + 1] = pr
                 end
             end
-        else
-            for _, pr in ipairs(list) do
-                if State.stopBuild then break end
-                paintOne(paintRF, pr[1], pr[2])
-            end
+            list = left
+            if #list == 0 or State.stopBuild then break end
         end
-        local left = {}
-        for _, pr in ipairs(list) do
-            if not colorClose(readColor(pr[1]), pr[2]) then
-                left[#left + 1] = pr
-            end
-        end
-        return left
+        return list
     end
     for i = 1, n, State.paintBatch do
         if State.stopBuild then break end
@@ -4041,4 +4042,4 @@ end)
 selectTab("analyze")
 win.Visible = true
 
-warn("[STUDIO] BABFT STUDIO v7 загружен " .. os.date("%H:%M:%S"))
+warn("[STUDIO] BABFT STUDIO v8 загружен " .. os.date("%H:%M:%S"))
