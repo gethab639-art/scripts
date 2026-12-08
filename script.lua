@@ -4,7 +4,7 @@ if game.PlaceId ~= 537413528 then
 end
 
 pcall(function() if getgenv().BABFT_STUDIO_UNLOAD then getgenv().BABFT_STUDIO_UNLOAD() end end)
-warn("[STUDIO] стартую, версия v11...")
+warn("[STUDIO] стартую, версия v12...")
 
 local Players      = game:GetService("Players")
 local RunService   = game:GetService("RunService")
@@ -274,6 +274,21 @@ local function getTool(name)
     local ch = player.Character
     return ch and ch:FindFirstChild(name)
 end
+
+local function getRF(toolName, rfNames)
+    for _ = 1, 3 do
+        local t = getTool(toolName)
+        if t then
+            for _, rn in ipairs(rfNames) do
+                local rf = t:FindFirstChild(rn)
+                if rf then return t, rf end
+            end
+        end
+        task.wait(0.25)
+    end
+    return nil
+end
+
 local function dropTools()
     pcall(function()
         local ch = player.Character
@@ -1712,7 +1727,17 @@ local function phasePlace(entries, myZone, theirZone)
         local firedN = turboFire(g, before, "Ставлю " .. bName .. " " .. gi .. "/" .. #order, budget)
         firedAll = firedAll + firedN
         if not State.stopBuild then matchNew(before, g) end
-        if firedN == 0 then break end
+        if firedN == 0 then
+            task.wait(0.5)
+            local retryG = {}
+            for _, e in ipairs(g) do
+                if not e.placed then retryG[#retryG + 1] = e end
+            end
+            firedN = turboFire(retryG, before, "Доставляю " .. bName .. " " .. gi .. "/" .. #order, budget)
+            firedAll = firedAll + firedN
+            if not State.stopBuild then matchNew(before, retryG) end
+            if firedN == 0 then break end
+        end
     end
 
     local placed = 0
@@ -1800,8 +1825,7 @@ local function phasePlace(entries, myZone, theirZone)
 end
 
 local function fixTwoPartAnchors(entries)
-    local st = getTool("PropertiesTool")
-    local prf = st and st:FindFirstChild("SetPropertieRF")
+    local st, prf = getRF("PropertiesTool", { "SetPropertieRF" })
     if not prf then return 0 end
     local n = 0
     for _, entry in ipairs(entries) do
@@ -1827,8 +1851,7 @@ local function fixTwoPartAnchors(entries)
 end
 
 local function phaseScale(entries)
-    local st = getTool("ScalingTool")
-    local scaleRF = st and st:FindFirstChild("RF")
+    local st, scaleRF = getRF("ScalingTool", { "RF" })
     if not scaleRF then return 0 end
     local jobs = {}
     for _, entry in ipairs(entries) do
@@ -1901,8 +1924,7 @@ local function phasePaint(entries)
     end
     local n = #pairsList
     if n == 0 then return 0 end
-    local pTool = getTool("PaintingTool")
-    local paintRF = pTool and pTool:FindFirstChild("RF")
+    local pTool, paintRF = getRF("PaintingTool", { "RF" })
     if not paintRF then return 0 end
     local processed = 0
     local retry = {}
@@ -1960,6 +1982,7 @@ local function phasePaint(entries)
                 else
                     for _, pr in ipairs(list) do
                         if State.stopBuild then break end
+                        State.lastAct = os.clock()
                         if not colorClose(readColor(pr[1]), pr[2]) then
                             paintOne(paintRF, pr[1], pr[2])
                         end
@@ -2146,8 +2169,7 @@ local function forceConstraintValues(b, vals)
 end
 
 local function phaseProps(entries)
-    local prTool = getTool("PropertiesTool")
-    local propRF = prTool and (prTool:FindFirstChild("SetPropertieRF") or prTool:FindFirstChild("RF"))
+    local prTool, propRF = getRF("PropertiesTool", { "SetPropertieRF", "RF" })
     if not propRF then return 0 end
     local n = 0
 
@@ -2275,8 +2297,7 @@ local function phaseProps(entries)
 end
 
 local function phaseConstraintProps(entries)
-    local prTool = getTool("PropertiesTool")
-    local propRF = prTool and (prTool:FindFirstChild("SetPropertieRF") or prTool:FindFirstChild("RF"))
+    local prTool, propRF = getRF("PropertiesTool", { "SetPropertieRF", "RF" })
     if not propRF then return 0 end
     local n = 0
     local totalTP = 0
@@ -2348,8 +2369,7 @@ local function setOtherPartsCC(b, v)
 end
 
 local function phaseCollision(entries)
-    local prTool = getTool("PropertiesTool")
-    local propRF = prTool and (prTool:FindFirstChild("SetPropertieRF") or prTool:FindFirstChild("RF"))
+    local prTool, propRF = getRF("PropertiesTool", { "SetPropertieRF", "RF" })
     if not propRF then return 0 end
 
     local ccOff, ccOn = {}, {}
@@ -2444,8 +2464,7 @@ local function drawBindLine(fromModel, toModel)
 end
 
 local function phaseBinds(entries)
-    local bTool = getTool("BindTool")
-    local bindRF = bTool and bTool:FindFirstChild("RF")
+    local bTool, bindRF = getRF("BindTool", { "RF" })
     if not bindRF then return 0 end
     local idToNew = {}
     for _, entry in ipairs(entries) do
@@ -4048,7 +4067,7 @@ end))
 task.spawn(function()
     while gui.Parent do
         task.wait(5)
-        if State.building and State.lastAct and os.clock() - State.lastAct > 120 then
+        if State.building and State.lastAct and os.clock() - State.lastAct > 300 then
             State.building = false
             setStatus("Копирование зависло — сброшено, жми КОПИРОВАТЬ заново", THEME.Danger)
         end
@@ -4076,4 +4095,4 @@ end)
 selectTab("analyze")
 win.Visible = true
 
-warn("[STUDIO] BABFT STUDIO v11 загружен " .. os.date("%H:%M:%S"))
+warn("[STUDIO] BABFT STUDIO v12 загружен " .. os.date("%H:%M:%S"))
