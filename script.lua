@@ -4,7 +4,7 @@ if game.PlaceId ~= 537413528 then
 end
 
 pcall(function() if getgenv().BABFT_STUDIO_UNLOAD then getgenv().BABFT_STUDIO_UNLOAD() end end)
-warn("[STUDIO] стартую, версия v9...")
+warn("[STUDIO] стартую, версия v10...")
 
 local Players      = game:GetService("Players")
 local RunService   = game:GetService("RunService")
@@ -1885,7 +1885,7 @@ local function paintOne(paintRF, b, color)
     }
     for _, fire in ipairs(tries) do
         pcall(fire)
-        task.wait(0.12)
+        task.wait(0.08)
         if colorClose(readColor(b), color) then return true end
     end
     return false
@@ -1914,13 +1914,13 @@ local function phasePaint(entries)
         end
         return paintRF ~= nil
     end
-    local function fireChunked(list)
+    local function fireChunked(list, size)
         local chunk = {}
         local sends = {}
         for _, pr in ipairs(list) do
             if State.stopBuild then break end
             chunk[#chunk + 1] = pr
-            if #chunk >= 25 then
+            if #chunk >= (size or 25) then
                 sends[#sends + 1] = chunk
                 chunk = {}
             end
@@ -1955,13 +1955,7 @@ local function phasePaint(entries)
                 if pass == 1 then
                     fireChunked(list)
                 elseif pass == 2 then
-                    for _, pr in ipairs(list) do
-                        if State.stopBuild then break end
-                        local bb, cc = pr[1], pr[2]
-                        task.spawn(function()
-                            pcall(function() paintRF:InvokeServer({ { bb, cc } }) end)
-                        end)
-                    end
+                    fireChunked(list, 8)
                 else
                     for _, pr in ipairs(list) do
                         if State.stopBuild then break end
@@ -4081,4 +4075,4 @@ end)
 selectTab("analyze")
 win.Visible = true
 
-warn("[STUDIO] BABFT STUDIO v9 загружен " .. os.date("%H:%M:%S"))
+warn("[STUDIO] BABFT STUDIO v10 загружен " .. os.date("%H:%M:%S"))
