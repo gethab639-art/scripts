@@ -4,6 +4,7 @@ if game.PlaceId ~= 537413528 then
 end
 
 pcall(function() if getgenv().BABFT_STUDIO_UNLOAD then getgenv().BABFT_STUDIO_UNLOAD() end end)
+warn("[STUDIO] стартую, версия v3...")
 
 local Players      = game:GetService("Players")
 local RunService   = game:GetService("RunService")
@@ -4080,4 +4081,4 @@ end)
 selectTab("analyze")
 win.Visible = true
 
-warn("[STUDIO] BABFT STUDIO загружен " .. os.date("%H:%M:%S"))
+warn("[STUDIO] BABFT STUDIO v3 загружен " .. os.date("%H:%M:%S"))
