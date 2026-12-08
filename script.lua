@@ -4,7 +4,7 @@ if game.PlaceId ~= 537413528 then
 end
 
 pcall(function() if getgenv().BABFT_STUDIO_UNLOAD then getgenv().BABFT_STUDIO_UNLOAD() end end)
-warn("[STUDIO] стартую, версия v3...")
+warn("[STUDIO] стартую, версия v4...")
 
 local Players      = game:GetService("Players")
 local RunService   = game:GetService("RunService")
@@ -3271,32 +3271,40 @@ end
 
 local function mkSlider(txt, yPos, parent, minV, maxV, getF, setF)
     local row = new("Frame", {
-        Size = UDim2.new(1, 0, 0, 34),
+        Size = UDim2.new(1, 0, 0, 36),
         Position = UDim2.new(0, 0, 0, yPos),
-        BackgroundTransparency = 1,
+        BackgroundColor3 = THEME.Panel,
+        BackgroundTransparency = 0.35,
+        BorderSizePixel = 0,
     }, parent)
+    corner(row, 8)
     new("TextLabel", {
-        Size = UDim2.new(1, -60, 0, 14),
+        Size = UDim2.new(0.6, -30, 0, 14),
+        Position = UDim2.new(0, 10, 0, 4),
         BackgroundTransparency = 1,
         Text = txt,
-        TextColor3 = THEME.Dim,
+        TextColor3 = THEME.Text,
         TextSize = 11,
         Font = Enum.Font.Gotham,
         TextXAlignment = Enum.TextXAlignment.Left,
+        TextTruncate = Enum.TextTruncate.AtEnd,
     }, row)
     local valLbl = new("TextLabel", {
-        Size = UDim2.new(0, 56, 0, 14),
-        Position = UDim2.new(1, -56, 0, 0),
-        BackgroundTransparency = 1,
+        Size = UDim2.new(0, 58, 0, 16),
+        Position = UDim2.new(1, -68, 0, 3),
+        BackgroundColor3 = THEME.Bg,
         Text = "",
         TextColor3 = THEME.Accent2,
         TextSize = 11,
         Font = Enum.Font.GothamBold,
-        TextXAlignment = Enum.TextXAlignment.Right,
+        TextXAlignment = Enum.TextXAlignment.Center,
+        TextYAlignment = Enum.TextYAlignment.Center,
     }, row)
+    corner(valLbl, 6)
+    stroke(valLbl, THEME.Outline, 0.2, 1)
     local bar = new("Frame", {
-        Size = UDim2.new(1, -24, 0, 10),
-        Position = UDim2.new(0, 12, 0, 20),
+        Size = UDim2.new(1, -88, 0, 8),
+        Position = UDim2.new(0, 10, 0, 22),
         BackgroundColor3 = THEME.Bg,
         BorderSizePixel = 0,
     }, row)
@@ -3368,7 +3376,7 @@ stripBtn("КОПИРОВАТЬ", 0, 2, 0.34, -2, function()
     end
     copyBuild(selectedBuildPlayer)
 end, true)
-stripBtn("ЛУЧШИЙ", 0.34, 2, 0.22, -2, function()
+local btnBest = stripBtn("ЛУЧШИЙ", 0.34, 2, 0.22, -2, function()
     local list = listBuilders()
     if #list == 0 then
         setStatus("Никто не строил", THEME.Danger)
@@ -3378,7 +3386,9 @@ stripBtn("ЛУЧШИЙ", 0.34, 2, 0.22, -2, function()
     pcall(analyzePlayer, list[1])
     copyBuild(list[1])
 end, false)
-stripBtn("ОЧИСТИТЬ", 0.56, 2, 0.22, -2, function()
+stroke(btnBest, THEME.Accent, 0.3, 1)
+btnBest.TextColor3 = THEME.Accent2
+local btnClear = stripBtn("ОЧИСТИТЬ", 0.56, 2, 0.22, -2, function()
     if State.building then return end
     State.stopBuild = false
     setStatus("Чищу зону...")
@@ -3387,10 +3397,16 @@ stripBtn("ОЧИСТИТЬ", 0.56, 2, 0.22, -2, function()
         setStatus("Удалено блоков: " .. n, THEME.Ok)
     end)
 end, false)
-stripBtn("СТОП", 0.78, 2, 0.22, -2, function()
+stroke(btnClear, THEME.Ok, 0.35, 1)
+btnClear.TextColor3 = THEME.Ok
+local btnStop = stripBtn("СТОП", 0.78, 2, 0.22, -2, function()
     State.stopBuild = true
     setStatus("Останавливаю...", THEME.Danger)
 end, false)
+btnStop.BackgroundColor3 = THEME.Danger
+for _, d in ipairs(btnStop:GetChildren()) do
+    if d:IsA("UIGradient") then d:Destroy() end
+end
 
 local setCol = new("ScrollingFrame", {
     Size = UDim2.new(1, -16, 1, -12),
@@ -3398,7 +3414,7 @@ local setCol = new("ScrollingFrame", {
     BackgroundTransparency = 1,
     ScrollBarThickness = 4,
     ScrollBarImageColor3 = THEME.Accent,
-    CanvasSize = UDim2.new(0, 0, 0, 340),
+    CanvasSize = UDim2.new(0, 0, 0, 355),
     BorderSizePixel = 0,
 }, pageBuild)
 
@@ -3493,27 +3509,27 @@ local yRow2 = ySecR + 34
 mkToggle("Свойства (отвертка)", yRow2, setCol,
     function() return State.copyProps end,
     function(v) State.copyProps = v end)
-mkToggle("Механизмы (поршни/моторы)", yRow2 + 26, setCol,
+mkToggle("Механизмы (поршни/моторы)", yRow2 + 30, setCol,
     function() return State.copyMech end,
     function(v) State.copyMech = v end)
-mkToggle("Заменять блоки, которых нет", yRow2 + 52, setCol,
+mkToggle("Заменять блоки, которых нет", yRow2 + 60, setCol,
     function() return State.replaceBlocks end,
     function(v) State.replaceBlocks = v end)
 
-local ySl = yRow2 + 80
+local ySl = yRow2 + 90
 table.insert(modeSliders, mkSlider("Задержка блока", ySl, setCol, 0, 0.5,
     function() return State.blockDelay end,
     function(v) State.blockDelay = v end))
-table.insert(modeSliders, mkSlider("Пачка ставки (турбо)", ySl + 34, setCol, 10, 150,
+table.insert(modeSliders, mkSlider("Пачка ставки (турбо)", ySl + 40, setCol, 10, 150,
     function() return State.turboBatch end,
     function(v) State.turboBatch = math.floor(v + 0.5) end))
-table.insert(modeSliders, mkSlider("Лимит паузы (GAP)", ySl + 68, setCol, 20, 300,
+table.insert(modeSliders, mkSlider("Лимит паузы (GAP)", ySl + 80, setCol, 20, 300,
     function() return State.gap end,
     function(v) State.gap = math.floor(v + 0.5) end))
-table.insert(modeSliders, mkSlider("Макс блоков за копию", ySl + 102, setCol, 100, 3000,
+table.insert(modeSliders, mkSlider("Макс блоков за копию", ySl + 120, setCol, 100, 3000,
     function() return State.maxBlocks end,
     function(v) State.maxBlocks = math.floor(v + 0.5) end))
-table.insert(modeSliders, mkSlider("Пачка очистки зоны", ySl + 136, setCol, 10, 80,
+table.insert(modeSliders, mkSlider("Пачка очистки зоны", ySl + 160, setCol, 10, 80,
     function() return State.clearBatch end,
     function(v) State.clearBatch = math.floor(v + 0.5) end))
 
@@ -3837,7 +3853,7 @@ local selectedSave = nil
 local savesY = mkSectionHead("СВОЙ СЕЙВ", 0, pageSaves)
 
 local nameCard = new("Frame", {
-    Size = UDim2.new(1, 0, 0, 60),
+    Size = UDim2.new(1, 0, 0, 50),
     Position = UDim2.new(0, 0, 0, savesY + 2),
     BackgroundColor3 = THEME.Panel,
     BorderSizePixel = 0,
@@ -3848,7 +3864,7 @@ gradient(nameCard, THEME.Panel, THEME.Main, 115)
 
 new("TextLabel", {
     Size = UDim2.new(1, -16, 0, 12),
-    Position = UDim2.new(0, 10, 0, 7),
+    Position = UDim2.new(0, 10, 0, 6),
     BackgroundTransparency = 1,
     Text = "НАЗВАНИЕ ПОСТРОЙКИ",
     TextColor3 = THEME.Dim,
@@ -3858,8 +3874,8 @@ new("TextLabel", {
 }, nameCard)
 
 local saveNameBox = new("TextBox", {
-    Size = UDim2.new(1, -138, 0, 26),
-    Position = UDim2.new(0, 10, 0, 26),
+    Size = UDim2.new(1, -132, 0, 22),
+    Position = UDim2.new(0, 10, 0, 22),
     BackgroundColor3 = THEME.Bg,
     Text = "",
     PlaceholderText = "Напиши название...",
@@ -3886,8 +3902,8 @@ trackConn(saveNameBox.FocusLost:Connect(function()
 end))
 
 local savesSaveBtn = new("TextButton", {
-    Size = UDim2.new(0, 116, 0, 26),
-    Position = UDim2.new(1, -126, 0, 26),
+    Size = UDim2.new(0, 118, 0, 22),
+    Position = UDim2.new(1, -128, 0, 22),
     BackgroundColor3 = THEME.Accent,
     Text = "СОХРАНИТЬ",
     TextColor3 = THEME.Bg,
@@ -3903,7 +3919,7 @@ trackConn(savesSaveBtn.MouseButton1Click:Connect(function()
     saveOwnBuild(saveNameBox.Text)
 end))
 
-local savesY2 = mkSectionHead("МОИ СЕЙВЫ", savesY + 70, pageSaves)
+local savesY2 = mkSectionHead("МОИ СЕЙВЫ", savesY + 60, pageSaves)
 
 local savesDrop = nil
 
@@ -3923,7 +3939,7 @@ end, 300, UDim2.new(0, 0, 0, savesY2), function()
 end)
 
 local savesBuildBtn = new("TextButton", {
-    Size = UDim2.new(0.34, -4, 0, 28),
+    Size = UDim2.new(0.333, -3, 0, 28),
     Position = UDim2.new(0, 0, 0, savesY2 + 32),
     BackgroundColor3 = THEME.Accent,
     Text = "ПОСТРОИТЬ",
@@ -3945,11 +3961,11 @@ trackConn(savesBuildBtn.MouseButton1Click:Connect(function()
 end))
 
 local savesDelBtn = new("TextButton", {
-    Size = UDim2.new(0.33, -4, 0, 28),
-    Position = UDim2.new(0.34, 0, 0, savesY2 + 32),
-    BackgroundColor3 = THEME.Panel,
+    Size = UDim2.new(0.333, -3, 0, 28),
+    Position = UDim2.new(0.333, 1, 0, savesY2 + 32),
+    BackgroundColor3 = THEME.Danger,
     Text = "УДАЛИТЬ",
-    TextColor3 = THEME.Danger,
+    TextColor3 = Color3.fromRGB(255, 238, 235),
     TextSize = 12,
     Font = Enum.Font.GothamBold,
     BorderSizePixel = 0,
@@ -3967,8 +3983,8 @@ trackConn(savesDelBtn.MouseButton1Click:Connect(function()
 end))
 
 local savesRefreshBtn = new("TextButton", {
-    Size = UDim2.new(0.33, -4, 0, 28),
-    Position = UDim2.new(0.67, 4, 0, savesY2 + 32),
+    Size = UDim2.new(0.333, -3, 0, 28),
+    Position = UDim2.new(0.666, 3, 0, savesY2 + 32),
     BackgroundColor3 = THEME.Panel,
     Text = "ОБНОВИТЬ",
     TextColor3 = THEME.Accent2,
@@ -4081,4 +4097,4 @@ end)
 selectTab("analyze")
 win.Visible = true
 
-warn("[STUDIO] BABFT STUDIO v3 загружен " .. os.date("%H:%M:%S"))
+warn("[STUDIO] BABFT STUDIO v4 загружен " .. os.date("%H:%M:%S"))
