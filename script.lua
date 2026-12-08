@@ -4,7 +4,7 @@ if game.PlaceId ~= 537413528 then
 end
 
 pcall(function() if getgenv().BABFT_STUDIO_UNLOAD then getgenv().BABFT_STUDIO_UNLOAD() end end)
-warn("[STUDIO] стартую, версия v8...")
+warn("[STUDIO] стартую, версия v9...")
 
 local Players      = game:GetService("Players")
 local RunService   = game:GetService("RunService")
@@ -1914,33 +1914,72 @@ local function phasePaint(entries)
         end
         return paintRF ~= nil
     end
+    local function fireChunked(list)
+        local chunk = {}
+        local sends = {}
+        for _, pr in ipairs(list) do
+            if State.stopBuild then break end
+            chunk[#chunk + 1] = pr
+            if #chunk >= 25 then
+                sends[#sends + 1] = chunk
+                chunk = {}
+            end
+        end
+        if #chunk > 0 then sends[#sends + 1] = chunk end
+        for _, send in ipairs(sends) do
+            task.spawn(function()
+                pcall(function() paintRF:InvokeServer(send) end)
+            end)
+        end
+    end
+
     local function fireWave(list)
-        for _ = 1, 3 do
-            if State.paintParallel then
-                for _, pr in ipairs(list) do
-                    if State.stopBuild then break end
-                    local bb, cc = pr[1], pr[2]
-                    task.spawn(function()
-                        pcall(function() paintRF:InvokeServer({ { bb, cc } }) end)
-                    end)
-                end
-                task.wait(State.paintWait)
-            else
+        for pass = 1, 3 do
+            if State.stopBuild then break end
+            if not State.paintParallel then
                 for _, pr in ipairs(list) do
                     if State.stopBuild then break end
                     if not colorClose(readColor(pr[1]), pr[2]) then
                         paintOne(paintRF, pr[1], pr[2])
                     end
                 end
-            end
-            local left = {}
-            for _, pr in ipairs(list) do
-                if State.stopBuild then break end
-                if not colorClose(readColor(pr[1]), pr[2]) then
-                    left[#left + 1] = pr
+                local left = {}
+                for _, pr in ipairs(list) do
+                    if State.stopBuild then break end
+                    if not colorClose(readColor(pr[1]), pr[2]) then
+                        left[#left + 1] = pr
+                    end
                 end
+                list = left
+            else
+                if pass == 1 then
+                    fireChunked(list)
+                elseif pass == 2 then
+                    for _, pr in ipairs(list) do
+                        if State.stopBuild then break end
+                        local bb, cc = pr[1], pr[2]
+                        task.spawn(function()
+                            pcall(function() paintRF:InvokeServer({ { bb, cc } }) end)
+                        end)
+                    end
+                else
+                    for _, pr in ipairs(list) do
+                        if State.stopBuild then break end
+                        if not colorClose(readColor(pr[1]), pr[2]) then
+                            paintOne(paintRF, pr[1], pr[2])
+                        end
+                    end
+                end
+                task.wait(State.paintWait)
+                local left = {}
+                for _, pr in ipairs(list) do
+                    if State.stopBuild then break end
+                    if not colorClose(readColor(pr[1]), pr[2]) then
+                        left[#left + 1] = pr
+                    end
+                end
+                list = left
             end
-            list = left
             if #list == 0 or State.stopBuild then break end
         end
         return list
@@ -1949,20 +1988,20 @@ local function phasePaint(entries)
         if State.stopBuild then break end
         if not checkTool() then break end
         local top = math.min(i + State.paintBatch - 1, n)
+        local slice = {}
         for j = i, top do
-            local pr = pairsList[j]
-            if State.paintParallel then
-                task.spawn(function()
-                    pcall(function() paintRF:InvokeServer({ { pr[1], pr[2] } }) end)
-                end)
-            else
+            slice[#slice + 1] = pairsList[j]
+        end
+        if State.paintParallel then
+            fireChunked(slice)
+        else
+            for _, pr in ipairs(slice) do
                 pcall(function() paintRF:InvokeServer({ { pr[1], pr[2] } }) end)
             end
-            processed = processed + 1
         end
+        processed = processed + #slice
         task.wait(State.paintWait)
-        for j = i, top do
-            local pr = pairsList[j]
+        for _, pr in ipairs(slice) do
             if not colorClose(readColor(pr[1]), pr[2]) then
                 retry[#retry + 1] = pr
             end
@@ -4042,4 +4081,4 @@ end)
 selectTab("analyze")
 win.Visible = true
 
-warn("[STUDIO] BABFT STUDIO v8 загружен " .. os.date("%H:%M:%S"))
+warn("[STUDIO] BABFT STUDIO v9 загружен " .. os.date("%H:%M:%S"))
