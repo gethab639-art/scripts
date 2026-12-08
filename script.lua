@@ -273,6 +273,14 @@ local function getTool(name)
     local ch = player.Character
     return ch and ch:FindFirstChild(name)
 end
+local function dropTools()
+    pcall(function()
+        local ch = player.Character
+        if ch and ch:FindFirstChild("Humanoid") then
+            ch.Humanoid:UnequipTools()
+        end
+    end)
+end
 local conns = State.conns
 local function trackConn(c)
     table.insert(conns, c)
@@ -2368,6 +2376,39 @@ local function phaseCollision(entries)
     return n
 end
 
+local bindLines = {}
+
+local function clearBindLines()
+    for _, trio in ipairs(bindLines) do
+        pcall(function() trio[1]:Destroy() end)
+        pcall(function() trio[2]:Destroy() end)
+        pcall(function() trio[3]:Destroy() end)
+    end
+    bindLines = {}
+end
+
+local function drawBindLine(fromModel, toModel)
+    pcall(function()
+        local pa = fromModel:FindFirstChild("PPart")
+        local pb = toModel:FindFirstChild("PPart")
+        if not pa or not pb then return end
+        local a0 = new("Attachment", {}, pa)
+        local a1 = new("Attachment", {}, pb)
+        local beam = new("Beam", {
+            Attachment0 = a0,
+            Attachment1 = a1,
+            Width0 = 0.15,
+            Width1 = 0.15,
+            FaceCamera = true,
+            LightEmission = 1,
+            Color = ColorSequence.new(THEME.Accent, Color3.fromRGB(255, 120, 200)),
+            Transparency = NumberSequence.new(0.1),
+        }, pa)
+        table.insert(bindLines, { a0, a1, beam })
+        State.lastAct = os.clock()
+    end)
+end
+
 local function phaseBinds(entries)
     local bTool = getTool("BindTool")
     local bindRF = bTool and bTool:FindFirstChild("RF")
@@ -2426,7 +2467,17 @@ local function phaseBinds(entries)
                 end)
                 ok = ok or ok2
             end
-            if ok then done = done + 1 end
+            if ok then
+                done = done + 1
+                local drawn = {}
+                for _, row in ipairs(entry.binds) do
+                    local tgt = idToNew[row[1]]
+                    if tgt and tgt.Parent and not drawn[tgt] then
+                        drawn[tgt] = true
+                        drawBindLine(ctrl, tgt)
+                    end
+                end
+            end
         end
     end
     return done
@@ -3026,6 +3077,8 @@ local function runBuildPipeline(entries, myZone, theirZone)
     setStatus("Поставлено " .. placed .. "/" .. #entries)
     if State.stopBuild then
         setStatus("Остановлено. Поставлено " .. placed, THEME.Danger)
+        clearBindLines()
+        dropTools()
         return
     end
 
@@ -3061,6 +3114,8 @@ local function runBuildPipeline(entries, myZone, theirZone)
     else
         setStatus("Готово! Поставлено " .. placed .. " блоков", THEME.Ok)
     end
+    task.delay(3, clearBindLines)
+    dropTools()
 end
 
 local function copyBuild(plrName)
@@ -4007,6 +4062,7 @@ end)
 getgenv().BABFT_STUDIO_UNLOAD = function()
     State.stopBuild = true
     clearLive()
+    clearBindLines()
     for _, c in ipairs(conns) do
         pcall(function() c:Disconnect() end)
     end
