@@ -4,7 +4,7 @@ if game.PlaceId ~= 537413528 then
 end
 
 pcall(function() if getgenv().BABFT_STUDIO_UNLOAD then getgenv().BABFT_STUDIO_UNLOAD() end end)
-warn("[STUDIO] стартую, версия v13...")
+warn("[STUDIO] стартую, версия v16...")
 
 local Players      = game:GetService("Players")
 local RunService   = game:GetService("RunService")
@@ -34,6 +34,10 @@ local State = {
     gap        = 100,
     maxBlocks  = 1500,
     clearBatch = 40,
+    propBatch  = 20,
+    propWait   = 0.06,
+    scaleWait  = 0.03,
+    bindWait   = 0.05,
     lastAct    = os.clock(),
     paintBatch = 50,
     paintWait  = 0.1,
@@ -1526,7 +1530,7 @@ local function readBuild(plrName)
                                 seenRow[rk] = true
                                 local ce = entryById[cid]
                                 if ce then
-                                    table.insert(ce.binds, { tid, p.port, key })
+                                    table.insert(ce.binds, { tid, p.port, key, p.action })
                                 end
                             end
                         end
@@ -1881,7 +1885,7 @@ local function phaseScale(entries)
             end)
         end
         setStatus("Масштаб " .. math.min(i + BATCH - 1, n) .. "/" .. n)
-        RunService.Heartbeat:Wait()
+        task.wait(State.scaleWait)
     end
     if not State.stopBuild then task.wait(0.2) end
     return n
@@ -2173,6 +2177,45 @@ local function phaseProps(entries)
     if not propRF then return 0 end
     local n = 0
 
+    local anchFalse, anchTrue = {}, {}
+    for _, entry in ipairs(entries) do
+        local b = entry.placed
+        if b and b.Parent and b:FindFirstChild("PPart") and b.PPart.Anchored ~= entry.anchored then
+            if entry.anchored then
+                anchTrue[#anchTrue + 1] = b
+            else
+                anchFalse[#anchFalse + 1] = b
+            end
+        end
+    end
+    if #anchFalse > 0 or #anchTrue > 0 then
+        setStatus("Якоря блоков...")
+        local function anchorList(list, val)
+            for i = 1, #list, 50 do
+                local chunk = {}
+                for j = i, math.min(i + 49, #list) do
+                    chunk[#chunk + 1] = list[j]
+                end
+                pcall(function() propRF:InvokeServer("Anchored", chunk, tostring(val)) end)
+                task.wait(0.15)
+            end
+        end
+        anchorList(anchFalse, false)
+        anchorList(anchTrue, true)
+        for _, e2 in ipairs(entries) do
+            local b2 = e2.placed
+            if b2 and b2.Parent and b2:FindFirstChild("PPart") and b2.PPart.Anchored ~= e2.anchored then
+                pcall(function() propRF:InvokeServer("Anchored", { b2 }, tostring(e2.anchored)) end)
+                task.wait(0.08)
+                if b2.PPart.Anchored ~= e2.anchored then
+                    pcall(function() propRF:InvokeServer("Anchored", { b2 }) end)
+                    task.wait(0.08)
+                end
+                if b2.PPart.Anchored == e2.anchored then n = n + 1 end
+            end
+        end
+    end
+
     local tGroups, tOrder = {}, {}
     for _, entry in ipairs(entries) do
         local b = entry.placed
@@ -2234,36 +2277,36 @@ local function phaseProps(entries)
     for _, entry in ipairs(entries) do
         if State.stopBuild then break end
         local b = entry.placed
+        if b and b.Parent and b:FindFirstChild("PPart") and entry.transparency > 0.01 then
+            setOtherPartsTransp(b, entry.transparency)
+        end
+    end
+
+    local propJobs, jobOrder = {}, {}
+    local boolJobs, boolOrder = {}, {}
+    for _, entry in ipairs(entries) do
+        local b = entry.placed
         if b and b:FindFirstChild("PPart") then
-            setStatus("Свойства: " .. entry.name)
             if not TWO_PART[entry.name] then
-            for propName, val in pairs(entry.nums) do
-
-                local rname = NUM_PROP_REMOTE[propName] or propName
-                if propName == "Speed" then
-                    if entry.name == "Piston" then rname = "Piston speed" end
-                    if entry.name == "Servo" then rname = "Servo speed" end
-                    if entry.name == "JetTurbine" then rname = "Jet speed" end
+                for propName, val in pairs(entry.nums) do
+                    local rname = NUM_PROP_REMOTE[propName] or propName
+                    if propName == "Speed" then
+                        if entry.name == "Piston" then rname = "Piston speed" end
+                        if entry.name == "Servo" then rname = "Servo speed" end
+                        if entry.name == "JetTurbine" then rname = "Jet speed" end
+                    end
+                    local sval = tostring(val)
+                    if rname == "Servo torque" or rname == "Wheel torque" then
+                        local tv = tonumber(val) or 0
+                        if tv > 1000 then sval = tostring(tv / 1000000) end
+                    end
+                    local key = rname .. "|" .. sval
+                    if not propJobs[key] then
+                        propJobs[key] = { rname = rname, sval = sval, items = {} }
+                        jobOrder[#jobOrder + 1] = key
+                    end
+                    table.insert(propJobs[key].items, { b = b, propName = propName, val = val })
                 end
-                local sval = tostring(val)
-
-                if rname == "Servo torque" or rname == "Wheel torque" then
-                    local tv = tonumber(val) or 0
-                    if tv > 1000 then sval = tostring(tv / 1000000) end
-                end
-                pcall(function()
-                    propRF:InvokeServer(rname, { b }, sval)
-                end)
-                n = n + 1
-
-                task.wait(0.08)
-                local got = readNumValue(b, propName)
-                if got ~= nil and math.abs(tonumber(got) - tonumber(val)) > 0.001 then
-                    pcall(function()
-                        propRF:InvokeServer(rname, { b }, sval)
-                    end)
-                end
-            end
             end
             for propName, val in pairs(entry.bools) do
                 local rname2 = BOOL_PROP_REMOTE[propName] or propName
@@ -2273,23 +2316,71 @@ local function phaseProps(entries)
                     if pv and pv:IsA("BoolValue") then cur = pv.Value end
                 end)
                 if cur ~= val then
-                    pcall(function()
-                        propRF:InvokeServer(rname2, { b })
-                    end)
-                    n = n + 1
-                    task.wait(0.08)
-
-                    local cur2 = nil
-                    pcall(function()
-                        local pv2 = b:FindFirstChild(propName) or b:FindFirstChild(propName, true)
-                        if pv2 and pv2:IsA("BoolValue") then cur2 = pv2.Value end
-                    end)
-                    if cur2 ~= val then
-                        pcall(function()
-                            propRF:InvokeServer(rname2, { b }, tostring(val))
-                        end)
+                    if not boolJobs[rname2] then
+                        boolJobs[rname2] = {}
+                        boolOrder[#boolOrder + 1] = rname2
                     end
+                    table.insert(boolJobs[rname2], { b = b, propName = propName, val = val })
                 end
+            end
+        end
+    end
+
+    for _, key in ipairs(jobOrder) do
+        local job = propJobs[key]
+        for i = 1, #job.items, State.propBatch do
+            if State.stopBuild then break end
+            local chunk = {}
+            for j = i, math.min(i + State.propBatch - 1, #job.items) do
+                chunk[#chunk + 1] = job.items[j]
+            end
+            setStatus("Отвёртка: " .. job.rname .. " " .. math.min(i + State.propBatch - 1, #job.items) .. "/" .. #job.items)
+            pcall(function()
+                local models = {}
+                for _, it in ipairs(chunk) do models[#models + 1] = it.b end
+                propRF:InvokeServer(job.rname, models, job.sval)
+            end)
+            task.wait(State.propWait)
+            for _, it in ipairs(chunk) do
+                local got = readNumValue(it.b, it.propName)
+                if got ~= nil and math.abs(tonumber(got) - tonumber(it.val)) > 0.001 then
+                    pcall(function()
+                        propRF:InvokeServer(job.rname, { it.b }, job.sval)
+                    end)
+                    task.wait(0.05)
+                end
+                n = n + 1
+            end
+        end
+    end
+
+    for _, rname2 in ipairs(boolOrder) do
+        local list = boolJobs[rname2]
+        for i = 1, #list, State.propBatch do
+            if State.stopBuild then break end
+            local models = {}
+            for j = i, math.min(i + State.propBatch - 1, #list) do
+                models[#models + 1] = list[j].b
+            end
+            setStatus("Отвёртка: " .. rname2 .. " " .. math.min(i + State.propBatch - 1, #list) .. "/" .. #list)
+            pcall(function()
+                propRF:InvokeServer(rname2, models)
+            end)
+            task.wait(State.propWait)
+            for j2 = i, math.min(i + State.propBatch - 1, #list) do
+                local it = list[j2]
+                local cur2 = nil
+                pcall(function()
+                    local pv2 = it.b:FindFirstChild(it.propName) or it.b:FindFirstChild(it.propName, true)
+                    if pv2 and pv2:IsA("BoolValue") then cur2 = pv2.Value end
+                end)
+                if cur2 ~= it.val then
+                    pcall(function()
+                        propRF:InvokeServer(rname2, { it.b }, tostring(it.val))
+                    end)
+                    task.wait(0.05)
+                end
+                n = n + 1
             end
         end
     end
@@ -2473,10 +2564,12 @@ local function phaseBinds(entries)
         end
     end
     local done = 0
+    local total = 0
     for _, entry in ipairs(entries) do
         if State.stopBuild then break end
         local ctrl = entry.placed
         if ctrl and ctrl.Parent and #entry.binds > 0 then
+            total = total + 1
             setStatus("Механизмы: " .. ctrl.Name)
             local keyedActs, keyedKeys, unkeyedActs = {}, {}, {}
             local isSeat = isSeatController(ctrl)
@@ -2484,15 +2577,17 @@ local function phaseBinds(entries)
                 local tid, portName, key = row[1], row[2], row[3]
                 local target = idToNew[tid]
                 if target then
-                    local action = nil
-                    local pa = PORT_ACTIONS[target.Name]
-                    if pa and pa[portName] then
-                        action = pa[portName]
-                    else
-                        local pv = target:FindFirstChild(portName)
-                        if pv then
-                            local ac = pv:FindFirstChild("ActionName")
-                            action = ac and tostring(ac.Value) or portName
+                    local action = row[4]
+                    if not action or action == "" then
+                        local pa = PORT_ACTIONS[target.Name]
+                        if pa and pa[portName] then
+                            action = pa[portName]
+                        else
+                            local pv = target:FindFirstChild(portName)
+                            if pv then
+                                local ac = pv:FindFirstChild("ActionName")
+                                action = ac and tostring(ac.Value) or portName
+                            end
                         end
                     end
                     if action then
@@ -2516,10 +2611,11 @@ local function phaseBinds(entries)
             end
             if next(unkeyedActs) then
                 local ok2 = pcall(function()
-                    bindRF:InvokeServer(unkeyedActs, { ctrl }, {}, false, false)
+                    bindRF:InvokeServer(unkeyedActs, { ctrl }, {}, false, isSeat)
                 end)
                 ok = ok or ok2
             end
+            task.wait(State.bindWait)
             if ok then
                 done = done + 1
                 local drawn = {}
@@ -2533,7 +2629,7 @@ local function phaseBinds(entries)
             end
         end
     end
-    return done
+    return done, total
 end
 
 local function phaseActivate(entries)
@@ -3138,8 +3234,8 @@ local function runBuildPipeline(entries, myZone, theirZone)
 
     if not State.stopBuild and State.copyMech then
         setStatus("Механизмы...")
-        local okB, b = pcall(phaseBinds, entries)
-        setStatus("Биндов: " .. (okB and b or 0))
+        local okB, b, bt = pcall(phaseBinds, entries)
+        setStatus("Бинды: " .. (okB and (b .. "/" .. (bt or 0)) or "0/0"))
         pcall(phaseActivate, entries)
     end
 
@@ -3429,7 +3525,7 @@ local setCol = new("ScrollingFrame", {
     BackgroundTransparency = 1,
     ScrollBarThickness = 4,
     ScrollBarImageColor3 = THEME.Accent,
-    CanvasSize = UDim2.new(0, 0, 0, 440),
+    CanvasSize = UDim2.new(0, 0, 0, 620),
     BorderSizePixel = 0,
 }, pageBuild)
 
@@ -3553,6 +3649,18 @@ table.insert(modeSliders, mkSlider("Пауза покраски", ySl + 200, set
 table.insert(modeSliders, mkSlider("Пачка покраски", ySl + 240, setCol, 5, 100,
     function() return State.paintBatch end,
     function(v) State.paintBatch = math.floor(v + 0.5) end))
+mkSlider("Пауза отвёртки", ySl + 280, setCol, 0.02, 0.3,
+    function() return State.propWait end,
+    function(v) State.propWait = v end)
+mkSlider("Пачка отвёртки", ySl + 320, setCol, 5, 50,
+    function() return State.propBatch end,
+    function(v) State.propBatch = math.floor(v + 0.5) end)
+mkSlider("Пауза масштаба", ySl + 360, setCol, 0.02, 0.3,
+    function() return State.scaleWait end,
+    function(v) State.scaleWait = v end)
+mkSlider("Пауза ключа", ySl + 400, setCol, 0.02, 0.3,
+    function() return State.bindWait end,
+    function(v) State.bindWait = v end)
 
 applyMode("fast")
 
@@ -4101,4 +4209,4 @@ end)
 selectTab("analyze")
 win.Visible = true
 
-warn("[STUDIO] BABFT STUDIO v13 загружен " .. os.date("%H:%M:%S"))
+warn("[STUDIO] BABFT STUDIO v16 загружен " .. os.date("%H:%M:%S"))
