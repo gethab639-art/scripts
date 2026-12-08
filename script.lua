@@ -3176,6 +3176,178 @@ local function stripBtn(txt, xF, xO, wF, wO, cb)
     return b
 end
 
+local function mkSectionHead(txt, yPos, parent)
+    new("TextLabel", {
+        Size = UDim2.new(1, 0, 0, 14),
+        Position = UDim2.new(0, 0, 0, yPos),
+        BackgroundTransparency = 1,
+        Text = txt,
+        TextColor3 = THEME.Text,
+        TextSize = 10,
+        Font = Enum.Font.GothamBold,
+        TextXAlignment = Enum.TextXAlignment.Left,
+    }, parent)
+    local line = new("Frame", {
+        Size = UDim2.new(1, 0, 0, 1),
+        Position = UDim2.new(0, 0, 0, yPos + 14),
+        BackgroundColor3 = THEME.Outline,
+        BackgroundTransparency = 0.4,
+        BorderSizePixel = 0,
+    }, parent)
+    gradient(line, THEME.Accent, THEME.Outline, 0)
+    return yPos + 20
+end
+
+local function mkToggle(txt, yPos, parent, getF, setF)
+    local row = new("Frame", {
+        Size = UDim2.new(1, 0, 0, 26),
+        Position = UDim2.new(0, 0, 0, yPos),
+        BackgroundColor3 = THEME.Panel,
+        BackgroundTransparency = 0.35,
+        BorderSizePixel = 0,
+    }, parent)
+    corner(row, 8)
+    new("TextLabel", {
+        Size = UDim2.new(1, -70, 1, 0),
+        Position = UDim2.new(0, 10, 0, 0),
+        BackgroundTransparency = 1,
+        Text = txt,
+        TextColor3 = THEME.Text,
+        TextSize = 11,
+        Font = Enum.Font.Gotham,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+    }, row)
+    local pill = new("TextButton", {
+        Size = UDim2.new(0, 44, 0, 20),
+        Position = UDim2.new(1, -54, 0.5, -10),
+        BackgroundColor3 = getF() and THEME.Accent or THEME.Outline,
+        Text = "",
+        BorderSizePixel = 0,
+        AutoButtonColor = false,
+    }, row)
+    corner(pill, 10)
+    local knob = new("Frame", {
+        Size = UDim2.new(0, 16, 0, 16),
+        Position = getF() and UDim2.new(1, -19, 0.5, -8) or UDim2.new(0, 3, 0.5, -8),
+        BackgroundColor3 = THEME.Text,
+        BorderSizePixel = 0,
+    }, pill)
+    corner(knob, 8)
+    local function visual()
+        local on = getF()
+        pcall(function()
+            TweenService:Create(pill, TweenInfo.new(0.12), { BackgroundColor3 = on and THEME.Accent or THEME.Outline }):Play()
+            TweenService:Create(knob, TweenInfo.new(0.12), { Position = on and UDim2.new(1, -19, 0.5, -8) or UDim2.new(0, 3, 0.5, -8) }):Play()
+        end)
+    end
+    trackConn(pill.MouseButton1Click:Connect(function()
+        setF(not getF())
+        visual()
+    end))
+    return row
+end
+
+local function mkSlider(txt, yPos, parent, minV, maxV, getF, setF)
+    local row = new("Frame", {
+        Size = UDim2.new(1, 0, 0, 36),
+        Position = UDim2.new(0, 0, 0, yPos),
+        BackgroundColor3 = THEME.Panel,
+        BackgroundTransparency = 0.35,
+        BorderSizePixel = 0,
+    }, parent)
+    corner(row, 8)
+    new("TextLabel", {
+        Size = UDim2.new(0.6, -30, 0, 14),
+        Position = UDim2.new(0, 10, 0, 4),
+        BackgroundTransparency = 1,
+        Text = txt,
+        TextColor3 = THEME.Text,
+        TextSize = 11,
+        Font = Enum.Font.Gotham,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+    }, row)
+    local valLbl = new("TextLabel", {
+        Size = UDim2.new(0, 58, 0, 16),
+        Position = UDim2.new(1, -68, 0, 3),
+        BackgroundColor3 = THEME.Bg,
+        Text = "",
+        TextColor3 = THEME.Text,
+        TextSize = 11,
+        Font = Enum.Font.GothamBold,
+        TextXAlignment = Enum.TextXAlignment.Center,
+        TextYAlignment = Enum.TextYAlignment.Center,
+    }, row)
+    corner(valLbl, 6)
+    stroke(valLbl, THEME.Outline, 0.2, 1)
+    local bar = new("Frame", {
+        Size = UDim2.new(1, -88, 0, 8),
+        Position = UDim2.new(0, 10, 0, 22),
+        BackgroundColor3 = THEME.Bg,
+        BorderSizePixel = 0,
+    }, row)
+    corner(bar, 5)
+    stroke(bar, THEME.Outline, 0.15, 1)
+    local fill = new("Frame", {
+        Size = UDim2.new(0.5, 0, 1, 0),
+        BackgroundColor3 = THEME.Accent,
+        BorderSizePixel = 0,
+    }, bar)
+    corner(fill, 5)
+    gradient(fill, THEME.Accent, THEME.Accent2, 0)
+    local knob = new("Frame", {
+        Size = UDim2.fromOffset(16, 16),
+        Position = UDim2.new(0.5, -8, 0.5, -8),
+        BackgroundColor3 = THEME.Text,
+        BorderSizePixel = 0,
+        ZIndex = 2,
+    }, bar)
+    corner(knob, 8)
+    stroke(knob, THEME.Accent, 0.1, 1.5)
+    local dragging = false
+    local function fmt(v)
+        if maxV - minV > 5 then
+            return tostring(math.floor(v + 0.5))
+        end
+        return string.format("%.2f", v)
+    end
+    local function draw()
+        local rel = (getF() - minV) / (maxV - minV)
+        rel = math.clamp(rel, 0, 1)
+        fill.Size = UDim2.new(rel, 0, 1, 0)
+        knob.Position = UDim2.new(rel, -8, 0.5, -8)
+        valLbl.Text = fmt(getF())
+    end
+    local function upd(x)
+        local rel = math.clamp((x - bar.AbsolutePosition.X) / bar.AbsoluteSize.X, 0, 1)
+        setF(minV + (maxV - minV) * rel)
+        draw()
+    end
+    local function begin(i)
+        if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+            dragging = true
+            upd(i.Position.X)
+        end
+    end
+    trackConn(bar.InputBegan:Connect(begin))
+    trackConn(knob.InputBegan:Connect(begin))
+    trackConn(UserInput.InputEnded:Connect(function(i)
+        if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+            dragging = false
+        end
+    end))
+    trackConn(UserInput.InputChanged:Connect(function(i)
+        if dragging and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
+            upd(i.Position.X)
+        end
+    end))
+    draw()
+    return {
+        Refresh = draw,
+    }
+end
+
 stripBtn("КОПИРОВАТЬ", 0, 2, 0.4, -4, function()
     if not selectedBuildPlayer or not Players:FindFirstChild(selectedBuildPlayer) then
         setStatus("Сначала выбери игрока в списке сверху!", THEME.Danger)
