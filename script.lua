@@ -4,7 +4,7 @@ if game.PlaceId ~= 537413528 then
 end
 
 pcall(function() if getgenv().BABFT_STUDIO_UNLOAD then getgenv().BABFT_STUDIO_UNLOAD() end end)
-warn("[STUDIO] стартую, версия v12...")
+warn("[STUDIO] стартую, версия v13...")
 
 local Players      = game:GetService("Players")
 local RunService   = game:GetService("RunService")
@@ -41,9 +41,9 @@ local State = {
 }
 
 local MODE_PRESETS = {
-    fast   = { batch = 60, gap = 100, delay = 0.02, hb = 2, settle = 0, paintBatch = 50, paintWait = 0.1, paintParallel = true },
-    normal = { batch = 40, gap = 70,  delay = 0.05, hb = 3, settle = 0.05, paintBatch = 25, paintWait = 0.2, paintParallel = true },
-    slow   = { batch = 20, gap = 40,  delay = 0.1,  hb = 4, settle = 0.1, paintBatch = 10, paintWait = 0.35, paintParallel = false },
+    fast   = { batch = 60, gap = 100, delay = 0.02, hb = 2, settle = 0, paintBatch = 60, paintWait = 0.05, paintParallel = true },
+    normal = { batch = 40, gap = 70,  delay = 0.05, hb = 3, settle = 0.05, paintBatch = 25, paintWait = 0.25, paintParallel = true },
+    slow   = { batch = 20, gap = 40,  delay = 0.1,  hb = 4, settle = 0.1, paintBatch = 10, paintWait = 0.5, paintParallel = false },
 }
 
 local CONTROLLER_NAMES = {
@@ -3429,7 +3429,7 @@ local setCol = new("ScrollingFrame", {
     BackgroundTransparency = 1,
     ScrollBarThickness = 4,
     ScrollBarImageColor3 = THEME.Accent,
-    CanvasSize = UDim2.new(0, 0, 0, 355),
+    CanvasSize = UDim2.new(0, 0, 0, 440),
     BorderSizePixel = 0,
 }, pageBuild)
 
@@ -3547,6 +3547,12 @@ table.insert(modeSliders, mkSlider("Макс блоков за копию", ySl 
 table.insert(modeSliders, mkSlider("Пачка очистки зоны", ySl + 160, setCol, 10, 80,
     function() return State.clearBatch end,
     function(v) State.clearBatch = math.floor(v + 0.5) end))
+table.insert(modeSliders, mkSlider("Пауза покраски", ySl + 200, setCol, 0.02, 0.6,
+    function() return State.paintWait end,
+    function(v) State.paintWait = v end))
+table.insert(modeSliders, mkSlider("Пачка покраски", ySl + 240, setCol, 5, 100,
+    function() return State.paintBatch end,
+    function(v) State.paintBatch = math.floor(v + 0.5) end))
 
 applyMode("fast")
 
@@ -4095,4 +4101,4 @@ end)
 selectTab("analyze")
 win.Visible = true
 
-warn("[STUDIO] BABFT STUDIO v12 загружен " .. os.date("%H:%M:%S"))
+warn("[STUDIO] BABFT STUDIO v13 загружен " .. os.date("%H:%M:%S"))
