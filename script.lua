@@ -4,7 +4,7 @@ if game.PlaceId ~= 537413528 then
 end
 
 pcall(function() if getgenv().BABFT_STUDIO_UNLOAD then getgenv().BABFT_STUDIO_UNLOAD() end end)
-warn("[STUDIO] стартую, версия v4...")
+warn("[STUDIO] стартую, версия v5...")
 
 local Players      = game:GetService("Players")
 local RunService   = game:GetService("RunService")
@@ -458,7 +458,7 @@ local statusLabel = new("TextLabel", {
     Position = UDim2.new(0, 20, 0, 0),
     BackgroundTransparency = 1,
     Text = "Готов",
-    TextColor3 = THEME.Dim,
+    TextColor3 = THEME.Text,
     TextSize = 10,
     Font = Enum.Font.Gotham,
     TextWrapped = true,
@@ -704,13 +704,12 @@ local function mkMiniDropdown(parent, options, default, cb, width, pos, onOpen)
         BackgroundColor3 = THEME.Panel,
         Text = tostring(cur),
         TextColor3 = THEME.Text,
-        TextSize = 12,
+        TextSize = 13,
         Font = Enum.Font.Gotham,
         TextTruncate = Enum.TextTruncate.AtEnd,
         ZIndex = 20,
     }, parent)
     corner(row, 5)
-    stroke(row, THEME.Accent, 0.2, 1.5)
     local list = new("ScrollingFrame", {
         Size = UDim2.new(0, 230, 0, 160),
         Position = UDim2.fromOffset(0, 26),
@@ -736,7 +735,7 @@ local function mkMiniDropdown(parent, options, default, cb, width, pos, onOpen)
                 Size = UDim2.new(1, -4, 0, 22),
                 BackgroundColor3 = THEME.Bg,
                 Text = tostring(opt),
-                TextColor3 = (opt == cur) and THEME.Accent or THEME.Text,
+                TextColor3 = THEME.Text,
                 TextSize = 11,
                 Font = Enum.Font.Gotham,
                 ZIndex = 22,
@@ -1003,7 +1002,7 @@ for i, key in ipairs(INFO_KEYS) do
         Size = UDim2.new(0.5, 0, 1, 0),
         BackgroundTransparency = 1,
         Text = key .. ":",
-        TextColor3 = THEME.Dim,
+        TextColor3 = THEME.Text,
         TextSize = 11,
         Font = Enum.Font.Gotham,
         TextXAlignment = Enum.TextXAlignment.Left,
@@ -1065,7 +1064,6 @@ local function fillTypeList(counts, colors)
     for i, e in ipairs(arr) do
         local pct = 0
         if sum > 0 then pct = math.floor(e.n / sum * 100 + 0.5) end
-        local selected = (typeFilter == e.name)
         local rowF = new("TextButton", {
             Size = UDim2.new(1, 0, 0, 28),
             BackgroundTransparency = 1,
@@ -1085,7 +1083,7 @@ local function fillTypeList(counts, colors)
             Position = UDim2.fromOffset(18, 0),
             BackgroundTransparency = 1,
             Text = e.name .. "  x" .. e.n,
-            TextColor3 = selected and THEME.Accent2 or THEME.Text,
+            TextColor3 = THEME.Text,
             TextSize = 11,
             Font = Enum.Font.Gotham,
             TextXAlignment = Enum.TextXAlignment.Left,
@@ -1096,7 +1094,7 @@ local function fillTypeList(counts, colors)
             Position = UDim2.new(1, -40, 0, 0),
             BackgroundTransparency = 1,
             Text = pct .. "%",
-            TextColor3 = THEME.Dim,
+            TextColor3 = THEME.Text,
             TextSize = 10,
             Font = Enum.Font.GothamBold,
             TextXAlignment = Enum.TextXAlignment.Right,
@@ -3026,23 +3024,6 @@ local function clearZone()
     return n
 end
 
-local function listBuilders()
-    local list = {}
-    local counts = {}
-    for _, plr in ipairs(Players:GetPlayers()) do
-        if plr ~= player then
-            local f = blocksFolderOf(plr.Name)
-            local n = f and #f:GetChildren() or 0
-            if n > 0 then
-                table.insert(list, plr.Name)
-                counts[plr.Name] = n
-            end
-        end
-    end
-    table.sort(list, function(a, b) return counts[a] > counts[b] end)
-    return list
-end
-
 local function runBuildPipeline(entries, myZone, theirZone)
     local okM, missing = pcall(planMissing, entries)
     if not okM or not missing then missing = {} end
@@ -3177,218 +3158,32 @@ local buildStrip = new("Frame", {
     BackgroundTransparency = 1,
 }, pageAnalyze)
 
-local function stripBtn(txt, xF, xO, wF, wO, cb, isPrimary)
+local function stripBtn(txt, xF, xO, wF, wO, cb)
     local b = new("TextButton", {
         Size = UDim2.new(wF, wO, 0, 26),
         Position = UDim2.new(xF, xO, 0, 0),
-        BackgroundColor3 = isPrimary and THEME.Accent or THEME.Panel,
+        BackgroundColor3 = THEME.Accent,
         Text = txt,
-        TextColor3 = isPrimary and THEME.Bg or THEME.Text,
-        TextSize = 12,
+        TextColor3 = THEME.Bg,
+        TextSize = 13,
         Font = Enum.Font.GothamBold,
         BorderSizePixel = 0,
         AutoButtonColor = true,
         ClipsDescendants = true,
     }, buildStrip)
     corner(b, 8)
-    stroke(b, THEME.Outline, 0.2, 1)
-    if isPrimary then gradient(b, THEME.Accent, THEME.Accent2, 0) end
     trackConn(b.MouseButton1Click:Connect(cb))
     return b
 end
 
-local function mkSectionHead(txt, yPos, parent)
-    new("TextLabel", {
-        Size = UDim2.new(1, 0, 0, 14),
-        Position = UDim2.new(0, 0, 0, yPos),
-        BackgroundTransparency = 1,
-        Text = txt,
-        TextColor3 = THEME.Accent2,
-        TextSize = 10,
-        Font = Enum.Font.GothamBold,
-        TextXAlignment = Enum.TextXAlignment.Left,
-    }, parent)
-    local line = new("Frame", {
-        Size = UDim2.new(1, 0, 0, 1),
-        Position = UDim2.new(0, 0, 0, yPos + 14),
-        BackgroundColor3 = THEME.Outline,
-        BackgroundTransparency = 0.4,
-        BorderSizePixel = 0,
-    }, parent)
-    gradient(line, THEME.Accent, THEME.Outline, 0)
-    return yPos + 20
-end
-
-local function mkToggle(txt, yPos, parent, getF, setF)
-    local row = new("Frame", {
-        Size = UDim2.new(1, 0, 0, 26),
-        Position = UDim2.new(0, 0, 0, yPos),
-        BackgroundColor3 = THEME.Panel,
-        BackgroundTransparency = 0.35,
-        BorderSizePixel = 0,
-    }, parent)
-    corner(row, 8)
-    new("TextLabel", {
-        Size = UDim2.new(1, -70, 1, 0),
-        Position = UDim2.new(0, 10, 0, 0),
-        BackgroundTransparency = 1,
-        Text = txt,
-        TextColor3 = THEME.Text,
-        TextSize = 11,
-        Font = Enum.Font.Gotham,
-        TextXAlignment = Enum.TextXAlignment.Left,
-        TextTruncate = Enum.TextTruncate.AtEnd,
-    }, row)
-    local pill = new("TextButton", {
-        Size = UDim2.new(0, 44, 0, 20),
-        Position = UDim2.new(1, -54, 0.5, -10),
-        BackgroundColor3 = getF() and THEME.Accent or THEME.Outline,
-        Text = "",
-        BorderSizePixel = 0,
-        AutoButtonColor = false,
-    }, row)
-    corner(pill, 10)
-    local knob = new("Frame", {
-        Size = UDim2.new(0, 16, 0, 16),
-        Position = getF() and UDim2.new(1, -19, 0.5, -8) or UDim2.new(0, 3, 0.5, -8),
-        BackgroundColor3 = THEME.Text,
-        BorderSizePixel = 0,
-    }, pill)
-    corner(knob, 8)
-    local function visual()
-        local on = getF()
-        pcall(function()
-            TweenService:Create(pill, TweenInfo.new(0.12), { BackgroundColor3 = on and THEME.Accent or THEME.Outline }):Play()
-            TweenService:Create(knob, TweenInfo.new(0.12), { Position = on and UDim2.new(1, -19, 0.5, -8) or UDim2.new(0, 3, 0.5, -8) }):Play()
-        end)
-    end
-    trackConn(pill.MouseButton1Click:Connect(function()
-        setF(not getF())
-        visual()
-    end))
-    return row
-end
-
-local function mkSlider(txt, yPos, parent, minV, maxV, getF, setF)
-    local row = new("Frame", {
-        Size = UDim2.new(1, 0, 0, 36),
-        Position = UDim2.new(0, 0, 0, yPos),
-        BackgroundColor3 = THEME.Panel,
-        BackgroundTransparency = 0.35,
-        BorderSizePixel = 0,
-    }, parent)
-    corner(row, 8)
-    new("TextLabel", {
-        Size = UDim2.new(0.6, -30, 0, 14),
-        Position = UDim2.new(0, 10, 0, 4),
-        BackgroundTransparency = 1,
-        Text = txt,
-        TextColor3 = THEME.Text,
-        TextSize = 11,
-        Font = Enum.Font.Gotham,
-        TextXAlignment = Enum.TextXAlignment.Left,
-        TextTruncate = Enum.TextTruncate.AtEnd,
-    }, row)
-    local valLbl = new("TextLabel", {
-        Size = UDim2.new(0, 58, 0, 16),
-        Position = UDim2.new(1, -68, 0, 3),
-        BackgroundColor3 = THEME.Bg,
-        Text = "",
-        TextColor3 = THEME.Accent2,
-        TextSize = 11,
-        Font = Enum.Font.GothamBold,
-        TextXAlignment = Enum.TextXAlignment.Center,
-        TextYAlignment = Enum.TextYAlignment.Center,
-    }, row)
-    corner(valLbl, 6)
-    stroke(valLbl, THEME.Outline, 0.2, 1)
-    local bar = new("Frame", {
-        Size = UDim2.new(1, -88, 0, 8),
-        Position = UDim2.new(0, 10, 0, 22),
-        BackgroundColor3 = THEME.Bg,
-        BorderSizePixel = 0,
-    }, row)
-    corner(bar, 5)
-    stroke(bar, THEME.Outline, 0.15, 1)
-    local fill = new("Frame", {
-        Size = UDim2.new(0.5, 0, 1, 0),
-        BackgroundColor3 = THEME.Accent,
-        BorderSizePixel = 0,
-    }, bar)
-    corner(fill, 5)
-    gradient(fill, THEME.Accent, THEME.Accent2, 0)
-    local knob = new("Frame", {
-        Size = UDim2.fromOffset(16, 16),
-        Position = UDim2.new(0.5, -8, 0.5, -8),
-        BackgroundColor3 = THEME.Text,
-        BorderSizePixel = 0,
-        ZIndex = 2,
-    }, bar)
-    corner(knob, 8)
-    stroke(knob, THEME.Accent, 0.1, 1.5)
-    local dragging = false
-    local function fmt(v)
-        if maxV - minV > 5 then
-            return tostring(math.floor(v + 0.5))
-        end
-        return string.format("%.2f", v)
-    end
-    local function draw()
-        local rel = (getF() - minV) / (maxV - minV)
-        rel = math.clamp(rel, 0, 1)
-        fill.Size = UDim2.new(rel, 0, 1, 0)
-        knob.Position = UDim2.new(rel, -8, 0.5, -8)
-        valLbl.Text = fmt(getF())
-    end
-    local function upd(x)
-        local rel = math.clamp((x - bar.AbsolutePosition.X) / bar.AbsoluteSize.X, 0, 1)
-        setF(minV + (maxV - minV) * rel)
-        draw()
-    end
-    local function begin(i)
-        if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
-            dragging = true
-            upd(i.Position.X)
-        end
-    end
-    trackConn(bar.InputBegan:Connect(begin))
-    trackConn(knob.InputBegan:Connect(begin))
-    trackConn(UserInput.InputEnded:Connect(function(i)
-        if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
-            dragging = false
-        end
-    end))
-    trackConn(UserInput.InputChanged:Connect(function(i)
-        if dragging and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
-            upd(i.Position.X)
-        end
-    end))
-    draw()
-    return {
-        Refresh = draw,
-    }
-end
-
-stripBtn("КОПИРОВАТЬ", 0, 2, 0.34, -2, function()
+stripBtn("КОПИРОВАТЬ", 0, 2, 0.4, -4, function()
     if not selectedBuildPlayer or not Players:FindFirstChild(selectedBuildPlayer) then
         setStatus("Сначала выбери игрока в списке сверху!", THEME.Danger)
         return
     end
     copyBuild(selectedBuildPlayer)
-end, true)
-local btnBest = stripBtn("ЛУЧШИЙ", 0.34, 2, 0.22, -2, function()
-    local list = listBuilders()
-    if #list == 0 then
-        setStatus("Никто не строил", THEME.Danger)
-        return
-    end
-    selectedBuildPlayer = list[1]
-    pcall(analyzePlayer, list[1])
-    copyBuild(list[1])
-end, false)
-stroke(btnBest, THEME.Accent, 0.3, 1)
-btnBest.TextColor3 = THEME.Accent2
-local btnClear = stripBtn("ОЧИСТИТЬ", 0.56, 2, 0.22, -2, function()
+end)
+stripBtn("ОЧИСТИТЬ", 0.4, 2, 0.3, -3, function()
     if State.building then return end
     State.stopBuild = false
     setStatus("Чищу зону...")
@@ -3396,17 +3191,11 @@ local btnClear = stripBtn("ОЧИСТИТЬ", 0.56, 2, 0.22, -2, function()
         local n = clearZone()
         setStatus("Удалено блоков: " .. n, THEME.Ok)
     end)
-end, false)
-stroke(btnClear, THEME.Ok, 0.35, 1)
-btnClear.TextColor3 = THEME.Ok
-local btnStop = stripBtn("СТОП", 0.78, 2, 0.22, -2, function()
+end)
+stripBtn("СТОП", 0.7, 3, 0.3, -5, function()
     State.stopBuild = true
     setStatus("Останавливаю...", THEME.Danger)
-end, false)
-btnStop.BackgroundColor3 = THEME.Danger
-for _, d in ipairs(btnStop:GetChildren()) do
-    if d:IsA("UIGradient") then d:Destroy() end
-end
+end)
 
 local setCol = new("ScrollingFrame", {
     Size = UDim2.new(1, -16, 1, -12),
@@ -3867,7 +3656,7 @@ new("TextLabel", {
     Position = UDim2.new(0, 10, 0, 6),
     BackgroundTransparency = 1,
     Text = "НАЗВАНИЕ ПОСТРОЙКИ",
-    TextColor3 = THEME.Dim,
+    TextColor3 = THEME.Text,
     TextSize = 9,
     Font = Enum.Font.GothamBold,
     TextXAlignment = Enum.TextXAlignment.Left,
@@ -3907,14 +3696,13 @@ local savesSaveBtn = new("TextButton", {
     BackgroundColor3 = THEME.Accent,
     Text = "СОХРАНИТЬ",
     TextColor3 = THEME.Bg,
-    TextSize = 12,
+    TextSize = 13,
     Font = Enum.Font.GothamBold,
     BorderSizePixel = 0,
     AutoButtonColor = true,
     ClipsDescendants = true,
 }, nameCard)
 corner(savesSaveBtn, 7)
-gradient(savesSaveBtn, THEME.Accent, THEME.Accent2, 0)
 trackConn(savesSaveBtn.MouseButton1Click:Connect(function()
     saveOwnBuild(saveNameBox.Text)
 end))
@@ -3944,14 +3732,13 @@ local savesBuildBtn = new("TextButton", {
     BackgroundColor3 = THEME.Accent,
     Text = "ПОСТРОИТЬ",
     TextColor3 = THEME.Bg,
-    TextSize = 12,
+    TextSize = 13,
     Font = Enum.Font.GothamBold,
     BorderSizePixel = 0,
     AutoButtonColor = true,
     ClipsDescendants = true,
 }, pageSaves)
 corner(savesBuildBtn, 8)
-gradient(savesBuildBtn, THEME.Accent, THEME.Accent2, 0)
 trackConn(savesBuildBtn.MouseButton1Click:Connect(function()
     if not selectedSave or selectedSave == "нет сейвов" then
         setStatus("Нет сейвов — сначала сохрани постройку", THEME.Danger)
@@ -3963,17 +3750,16 @@ end))
 local savesDelBtn = new("TextButton", {
     Size = UDim2.new(0.333, -3, 0, 28),
     Position = UDim2.new(0.333, 1, 0, savesY2 + 32),
-    BackgroundColor3 = THEME.Danger,
+    BackgroundColor3 = THEME.Accent,
     Text = "УДАЛИТЬ",
-    TextColor3 = Color3.fromRGB(255, 238, 235),
-    TextSize = 12,
+    TextColor3 = THEME.Bg,
+    TextSize = 13,
     Font = Enum.Font.GothamBold,
     BorderSizePixel = 0,
     AutoButtonColor = true,
     ClipsDescendants = true,
 }, pageSaves)
 corner(savesDelBtn, 8)
-stroke(savesDelBtn, THEME.Danger, 0.25, 1.5)
 trackConn(savesDelBtn.MouseButton1Click:Connect(function()
     if not selectedSave or selectedSave == "нет сейвов" then
         setStatus("Нет сейва для удаления", THEME.Danger)
@@ -3985,34 +3771,20 @@ end))
 local savesRefreshBtn = new("TextButton", {
     Size = UDim2.new(0.333, -3, 0, 28),
     Position = UDim2.new(0.666, 3, 0, savesY2 + 32),
-    BackgroundColor3 = THEME.Panel,
+    BackgroundColor3 = THEME.Accent,
     Text = "ОБНОВИТЬ",
-    TextColor3 = THEME.Accent2,
-    TextSize = 12,
+    TextColor3 = THEME.Bg,
+    TextSize = 13,
     Font = Enum.Font.GothamBold,
     BorderSizePixel = 0,
     AutoButtonColor = true,
     ClipsDescendants = true,
 }, pageSaves)
 corner(savesRefreshBtn, 8)
-stroke(savesRefreshBtn, THEME.Outline, 0.25, 1)
 trackConn(savesRefreshBtn.MouseButton1Click:Connect(function()
     if refreshSavesDrop then pcall(refreshSavesDrop) end
     setStatus("Список сейвов обновлён", THEME.Ok)
 end))
-
-new("TextLabel", {
-    Size = UDim2.new(1, 0, 0, 60),
-    Position = UDim2.new(0, 0, 0, savesY2 + 68),
-    BackgroundTransparency = 1,
-    Text = "СОХРАНИТЬ пишет постройку из твоей зоны под именем из поля. Выбери сейв в списке — имя подставится в поле: СОХРАНИТЬ перезапишет его, УДАЛИТЬ сотрёт. ПОСТРОИТЬ ставит выбранный сейв в зону с нуля. Сейвы живут между перезапусками (папка BABFT_STUDIO_SAVES в экзекуторе).",
-    TextColor3 = THEME.Dim,
-    TextSize = 10,
-    Font = Enum.Font.Gotham,
-    TextWrapped = true,
-    TextXAlignment = Enum.TextXAlignment.Left,
-    TextYAlignment = Enum.TextYAlignment.Top,
-}, pageSaves)
 
 refreshSavesDrop = function()
     local names = listSaves()
@@ -4028,7 +3800,7 @@ if not savesFsOK() then
         Position = UDim2.new(0, 0, 1, -34),
         BackgroundTransparency = 1,
         Text = "Экзекутор не поддерживает writefile — сейвы работать не будут",
-        TextColor3 = THEME.Danger,
+        TextColor3 = THEME.Text,
         TextSize = 10,
         Font = Enum.Font.Gotham,
         TextWrapped = true,
@@ -4097,4 +3869,4 @@ end)
 selectTab("analyze")
 win.Visible = true
 
-warn("[STUDIO] BABFT STUDIO v4 загружен " .. os.date("%H:%M:%S"))
+warn("[STUDIO] BABFT STUDIO v5 загружен " .. os.date("%H:%M:%S"))
