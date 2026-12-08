@@ -4,7 +4,7 @@ if game.PlaceId ~= 537413528 then
 end
 
 pcall(function() if getgenv().BABFT_STUDIO_UNLOAD then getgenv().BABFT_STUDIO_UNLOAD() end end)
-warn("[STUDIO] стартую, версия v5...")
+warn("[STUDIO] стартую, версия v7...")
 
 local Players      = game:GetService("Players")
 local RunService   = game:GetService("RunService")
@@ -1025,7 +1025,7 @@ local function setInfo(key, text)
 end
 
 local typePanel = new("ScrollingFrame", {
-    Size = UDim2.new(0.38, -8, 1, -170),
+    Size = UDim2.new(0.38, -8, 1, -148),
     Position = UDim2.new(0.62, 8, 0, 136),
     BackgroundColor3 = THEME.Panel,
     BorderSizePixel = 0,
@@ -3153,19 +3153,19 @@ local function copyBuild(plrName)
 end
 
 local buildStrip = new("Frame", {
-    Size = UDim2.new(1, 0, 0, 30),
-    Position = UDim2.new(0, 0, 1, -30),
+    Size = UDim2.new(0.62, -6, 0, 24),
+    Position = UDim2.new(0, 0, 1, -28),
     BackgroundTransparency = 1,
 }, pageAnalyze)
 
 local function stripBtn(txt, xF, xO, wF, wO, cb)
     local b = new("TextButton", {
-        Size = UDim2.new(wF, wO, 0, 26),
-        Position = UDim2.new(xF, xO, 0, 0),
+        Size = UDim2.new(wF, wO, 0, 22),
+        Position = UDim2.new(xF, xO, 0, 1),
         BackgroundColor3 = THEME.Accent,
         Text = txt,
         TextColor3 = THEME.Bg,
-        TextSize = 13,
+        TextSize = 12,
         Font = Enum.Font.GothamBold,
         BorderSizePixel = 0,
         AutoButtonColor = true,
@@ -3698,7 +3698,7 @@ local function saveOwnBuild(rawName)
         return
     end
     if not savesFsOK() then
-        setStatus("Экзекутор не умеет сохранять файлы (нет writefile)", THEME.Danger)
+        setStatus("Экзекьютор не умеет сохранять файлы (нет writefile)", THEME.Danger)
         return
     end
     if State.building then
@@ -3745,7 +3745,7 @@ local function buildFromSave(rawName)
         return
     end
     if not savesFsOK() then
-        setStatus("Экзекутор не умеет читать файлы (нет readfile)", THEME.Danger)
+        setStatus("Экзекьютор не умеет читать файлы (нет readfile)", THEME.Danger)
         return
     end
     local path = savePathOf(name)
@@ -3794,7 +3794,7 @@ local function deleteSave(rawName)
         return
     end
     if not savesFsOK() then
-        setStatus("Экзекутор не умеет удалять файлы", THEME.Danger)
+        setStatus("Экзекьютор не умеет удалять файлы", THEME.Danger)
         return
     end
     if typeof(delfile) == "function" then
@@ -3899,12 +3899,12 @@ end, 300, UDim2.new(0, 0, 0, savesY2), function()
 end)
 
 local savesBuildBtn = new("TextButton", {
-    Size = UDim2.new(0.333, -3, 0, 28),
+    Size = UDim2.new(0, 96, 0, 24),
     Position = UDim2.new(0, 0, 0, savesY2 + 32),
     BackgroundColor3 = THEME.Accent,
     Text = "ПОСТРОИТЬ",
     TextColor3 = THEME.Bg,
-    TextSize = 13,
+    TextSize = 12,
     Font = Enum.Font.GothamBold,
     BorderSizePixel = 0,
     AutoButtonColor = true,
@@ -3920,12 +3920,12 @@ trackConn(savesBuildBtn.MouseButton1Click:Connect(function()
 end))
 
 local savesDelBtn = new("TextButton", {
-    Size = UDim2.new(0.333, -3, 0, 28),
-    Position = UDim2.new(0.333, 1, 0, savesY2 + 32),
+    Size = UDim2.new(0, 96, 0, 24),
+    Position = UDim2.new(0, 102, 0, savesY2 + 32),
     BackgroundColor3 = THEME.Accent,
     Text = "УДАЛИТЬ",
     TextColor3 = THEME.Bg,
-    TextSize = 13,
+    TextSize = 12,
     Font = Enum.Font.GothamBold,
     BorderSizePixel = 0,
     AutoButtonColor = true,
@@ -3941,12 +3941,12 @@ trackConn(savesDelBtn.MouseButton1Click:Connect(function()
 end))
 
 local savesRefreshBtn = new("TextButton", {
-    Size = UDim2.new(0.333, -3, 0, 28),
-    Position = UDim2.new(0.666, 3, 0, savesY2 + 32),
+    Size = UDim2.new(0, 96, 0, 24),
+    Position = UDim2.new(0, 204, 0, savesY2 + 32),
     BackgroundColor3 = THEME.Accent,
     Text = "ОБНОВИТЬ",
     TextColor3 = THEME.Bg,
-    TextSize = 13,
+    TextSize = 12,
     Font = Enum.Font.GothamBold,
     BorderSizePixel = 0,
     AutoButtonColor = true,
@@ -3971,7 +3971,7 @@ if not savesFsOK() then
         Size = UDim2.new(1, 0, 0, 30),
         Position = UDim2.new(0, 0, 1, -34),
         BackgroundTransparency = 1,
-        Text = "Экзекутор не поддерживает writefile — сейвы работать не будут",
+        Text = "Экзекьютор не поддерживает writefile — сейвы работать не будут",
         TextColor3 = THEME.Text,
         TextSize = 10,
         Font = Enum.Font.Gotham,
@@ -4041,4 +4041,4 @@ end)
 selectTab("analyze")
 win.Visible = true
 
-warn("[STUDIO] BABFT STUDIO v5 загружен " .. os.date("%H:%M:%S"))
+warn("[STUDIO] BABFT STUDIO v7 загружен " .. os.date("%H:%M:%S"))
