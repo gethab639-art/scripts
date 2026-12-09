@@ -4,7 +4,7 @@ if game.PlaceId ~= 537413528 then
 end
 
 pcall(function() if getgenv().BABFT_STUDIO_UNLOAD then getgenv().BABFT_STUDIO_UNLOAD() end end)
-warn("[STUDIO] стартую, версия v18...")
+warn("[STUDIO] стартую, версия v19...")
 
 local Players      = game:GetService("Players")
 local RunService   = game:GetService("RunService")
@@ -2713,7 +2713,7 @@ local function dupeBlockScale(name, need)
         task.spawn(function()
             pcall(function() scaleRF:InvokeServer(dupBlock, dupeSize, dupeCF) end)
         end)
-        task.wait(0.03)
+        task.wait(0.01)
         if i % 10 == 0 then State.lastAct = os.clock() end
     end
     local got = false
@@ -3068,12 +3068,12 @@ local function dupeBlockPiston(name, need)
             towerTop = batchTop
             setStatus("Поршневой дюп " .. name .. ": " .. totalDuped .. "/" .. need)
             fireQueue(piston, true)
-            task.wait(0.1)
+            task.wait(0.05)
             repickTool()
-            task.wait(0.08)
+            task.wait(0.04)
             if machPlaced < MAX_PER_MACHINE and totalDuped < need then
                 fireQueue(piston, false)
-                task.wait(0.1)
+                task.wait(0.05)
             end
         else
             fails = fails + 1
@@ -3114,14 +3114,22 @@ local function phaseDupe(missing)
                 State.lastAct = os.clock()
             else
                 setStatus("Дюпаю " .. name .. " +" .. deficit .. " (" .. i .. "/" .. total .. ")")
-                if isRegularName(name) then
-                    pcall(dupeBlockScale, name, deficit)
+                if getBlockAmount(name) < 1 then
+                    setStatus("Дюп " .. name .. ": у тебя 0 таких блоков — дюпу не с чего начать", THEME.Danger)
+                    still[name] = cnt
+                elseif not isRegularName(name) and (getBlockAmount("Piston") < 1 or getBlockAmount("WoodBlock") < 1) then
+                    setStatus("Дюп " .. name .. ": нет Piston/WoodBlock для машинки", THEME.Danger)
+                    still[name] = cnt
                 else
-                    pcall(dupeBlockPiston, name, deficit)
+                    if isRegularName(name) then
+                        pcall(dupeBlockScale, name, deficit)
+                    else
+                        pcall(dupeBlockPiston, name, deficit)
+                    end
+                    local have = getBlockAmount(name)
+                    if have < cnt then still[name] = cnt - have end
                 end
-                local have = getBlockAmount(name)
-                if have < cnt then still[name] = cnt - have end
-                task.wait(0.15)
+                task.wait(0.05)
             end
         end
     end
@@ -3235,7 +3243,7 @@ local function runBuildPipeline(entries, myZone, theirZone)
     if not State.stopBuild and State.copyMech then
         setStatus("Механизмы...")
         local okB, b, bt = pcall(phaseBinds, entries)
-        setStatus("Биндов: " .. (okB and (b .. "/" .. (bt or 0)) or "0/0"))
+        setStatus("Бинды: " .. (okB and (b .. "/" .. (bt or 0)) or "0/0"))
         pcall(phaseActivate, entries)
     end
 
@@ -4209,4 +4217,4 @@ end)
 selectTab("analyze")
 win.Visible = true
 
-warn("[STUDIO] BABFT STUDIO v18 загружен " .. os.date("%H:%M:%S"))
+warn("[STUDIO] BABFT STUDIO v19 загружен " .. os.date("%H:%M:%S"))
