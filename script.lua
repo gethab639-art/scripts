@@ -4,7 +4,7 @@ if game.PlaceId ~= 537413528 then
 end
 
 pcall(function() if getgenv().BABFT_STUDIO_UNLOAD then getgenv().BABFT_STUDIO_UNLOAD() end end)
-warn("[STUDIO] стартую, версия v17...")
+warn("[STUDIO] стартую, версия v18...")
 
 local Players      = game:GetService("Players")
 local RunService   = game:GetService("RunService")
@@ -3250,69 +3250,6 @@ local function runBuildPipeline(entries, myZone, theirZone)
     dropTools()
 end
 
-local LIFT_STEP = 120
-local LIFT_MAX_ITER = 8
-
-local function maxYOfEntries(entries)
-    local m = -math.huge
-    for _, e in ipairs(entries) do
-        local y = e.cf and e.cf.Position.Y
-        if y and y > m then m = y end
-    end
-    return m
-end
-
-local function readBuildWithLift(plrName, theirZone)
-    local best = readBuild(plrName)
-    if not best or #best == 0 then return best end
-    local ch = waitAlive()
-    local hrp = ch and ch:FindFirstChild("HumanoidRootPart")
-    if not hrp then return best end
-    local maxSeen = maxYOfEntries(best)
-    if maxSeen - hrp.Position.Y <= 130 then return best end
-    local theirPos = zoneCFOfZone(theirZone).Position
-    local oldCF = hrp.CFrame
-    local wasAnchored = hrp.Anchored
-    local function restore()
-        pcall(function()
-            hrp.Anchored = wasAnchored
-            hrp.AssemblyLinearVelocity = Vector3.zero
-            hrp.AssemblyAngularVelocity = Vector3.zero
-            hrp.CFrame = oldCF + Vector3.new(0, 3, 0)
-        end)
-    end
-    setStatus("Постройка высоко — поднимаюсь дозагружать верх...", THEME.Accent2)
-    local okL = pcall(function()
-        for _ = 1, LIFT_MAX_ITER do
-            if State.stopBuild then break end
-            State.lastAct = os.clock()
-            pcall(function()
-                hrp.Anchored = true
-                hrp.CFrame = CFrame.new(theirPos.X, maxSeen + LIFT_STEP, theirPos.Z)
-            end)
-            local t0 = os.clock()
-            while os.clock() - t0 < 0.9 and not State.stopBuild do
-                task.wait(0.05)
-            end
-            local nextRead = readBuild(plrName)
-            local nNext = nextRead and #nextRead or 0
-            if nNext > #best then
-                best = nextRead
-                local newMax = maxYOfEntries(best)
-                if newMax <= maxSeen + 1 then break end
-                maxSeen = newMax
-            else
-                break
-            end
-        end
-    end)
-    restore()
-    if okL then
-        setStatus("Прочитал " .. #best .. " блоков (верх догружен)", THEME.Ok)
-    end
-    return best
-end
-
 local function copyBuild(plrName)
     if State.building then
         setStatus("Копирование уже идёт, жми СТОП", THEME.Danger)
@@ -3345,7 +3282,7 @@ local function copyBuild(plrName)
         setStatus("Беру BuildingTool...")
         getTool("BuildingTool")
         setStatus("Читаю постройку " .. plrName .. "...")
-        local ok, entries = pcall(readBuildWithLift, plrName, theirZone)
+        local ok, entries = pcall(readBuild, plrName)
         if not ok then
             setStatus("Ошибка чтения постройки " .. plrName, THEME.Danger)
             return
@@ -4272,4 +4209,4 @@ end)
 selectTab("analyze")
 win.Visible = true
 
-warn("[STUDIO] BABFT STUDIO v17 загружен " .. os.date("%H:%M:%S"))
+warn("[STUDIO] BABFT STUDIO v18 загружен " .. os.date("%H:%M:%S"))
