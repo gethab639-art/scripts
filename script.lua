@@ -4,7 +4,7 @@ if game.PlaceId ~= 537413528 then
 end
 
 pcall(function() if getgenv().BABFT_STUDIO_UNLOAD then getgenv().BABFT_STUDIO_UNLOAD() end end)
-warn("[STUDIO] стартую, версия v19...")
+warn("[STUDIO] стартую, версия v20...")
 
 local Players      = game:GetService("Players")
 local RunService   = game:GetService("RunService")
@@ -2713,7 +2713,7 @@ local function dupeBlockScale(name, need)
         task.spawn(function()
             pcall(function() scaleRF:InvokeServer(dupBlock, dupeSize, dupeCF) end)
         end)
-        task.wait(0.01)
+        task.wait(0.03)
         if i % 10 == 0 then State.lastAct = os.clock() end
     end
     local got = false
@@ -3009,7 +3009,7 @@ local function dupeBlockPiston(name, need)
     local tAll = os.clock()
     setStatus("Поршневая машинка: дюпаю " .. name .. "...")
     while totalDuped < need and not State.stopBuild do
-        if os.clock() - tAll > 90 then break end
+        if os.clock() - tAll > 180 then break end
         if machPlaced >= MAX_PER_MACHINE or not piston.Parent then
             finalizeMachine(piston, wood, machBlocks)
             machBlocks = {}
@@ -3068,12 +3068,12 @@ local function dupeBlockPiston(name, need)
             towerTop = batchTop
             setStatus("Поршневой дюп " .. name .. ": " .. totalDuped .. "/" .. need)
             fireQueue(piston, true)
-            task.wait(0.05)
+            task.wait(0.1)
             repickTool()
-            task.wait(0.04)
+            task.wait(0.08)
             if machPlaced < MAX_PER_MACHINE and totalDuped < need then
                 fireQueue(piston, false)
-                task.wait(0.05)
+                task.wait(0.1)
             end
         else
             fails = fails + 1
@@ -3129,7 +3129,7 @@ local function phaseDupe(missing)
                     local have = getBlockAmount(name)
                     if have < cnt then still[name] = cnt - have end
                 end
-                task.wait(0.05)
+                task.wait(0.15)
             end
         end
     end
@@ -3625,7 +3625,7 @@ trackConn(presetSlow.MouseButton1Click:Connect(function()
 end))
 
 local yRow2 = ySecR + 34
-mkToggle("Свойства (отвертка)", yRow2, setCol,
+mkToggle("Свойства (отвёртка)", yRow2, setCol,
     function() return State.copyProps end,
     function(v) State.copyProps = v end)
 mkToggle("Механизмы (поршни/моторы)", yRow2 + 30, setCol,
@@ -4217,4 +4217,4 @@ end)
 selectTab("analyze")
 win.Visible = true
 
-warn("[STUDIO] BABFT STUDIO v19 загружен " .. os.date("%H:%M:%S"))
+warn("[STUDIO] BABFT STUDIO v20 загружен " .. os.date("%H:%M:%S"))
