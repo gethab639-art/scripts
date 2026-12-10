@@ -4,7 +4,7 @@ if game.PlaceId ~= 537413528 then
 end
 
 pcall(function() if getgenv().BABFT_STUDIO_UNLOAD then getgenv().BABFT_STUDIO_UNLOAD() end end)
-warn("[STUDIO] стартую, версия v20...")
+warn("[STUDIO] стартую, версия v21...")
 
 local Players      = game:GetService("Players")
 local RunService   = game:GetService("RunService")
@@ -206,17 +206,17 @@ local function waitAlive()
 end
 
 local THEME = {
-    Bg      = Color3.fromRGB(22, 19, 8),
-    Main    = Color3.fromRGB(32, 27, 10),
-    Panel   = Color3.fromRGB(46, 39, 14),
-    Accent  = Color3.fromRGB(255, 214, 66),
-    Accent2 = Color3.fromRGB(255, 240, 150),
-    Gold    = Color3.fromRGB(255, 200, 70),
+    Bg      = Color3.fromRGB(16, 11, 26),
+    Main    = Color3.fromRGB(26, 18, 42),
+    Panel   = Color3.fromRGB(38, 27, 60),
+    Accent  = Color3.fromRGB(178, 128, 255),
+    Accent2 = Color3.fromRGB(222, 198, 255),
+    Gold    = Color3.fromRGB(196, 150, 255),
     Danger  = Color3.fromRGB(255, 85, 95),
     Ok      = Color3.fromRGB(90, 230, 130),
-    Text    = Color3.fromRGB(250, 246, 230),
-    Dim     = Color3.fromRGB(196, 180, 132),
-    Outline = Color3.fromRGB(112, 95, 38),
+    Text    = Color3.fromRGB(250, 247, 255),
+    Dim     = Color3.fromRGB(176, 160, 210),
+    Outline = Color3.fromRGB(88, 66, 138),
 }
 
 local function setStatus(txt, color)
@@ -362,7 +362,7 @@ local iconBtn = new("TextButton", {
     AutoButtonColor = true,
 }, gui)
 corner(iconBtn, 10)
-gradient(iconBtn, Color3.fromRGB(150, 118, 26), Color3.fromRGB(55, 45, 12), 90)
+gradient(iconBtn, Color3.fromRGB(130, 95, 210), Color3.fromRGB(45, 30, 85), 90)
 stroke(iconBtn, THEME.Accent, 0.15, 2)
 
 local function getScreenSize()
@@ -399,7 +399,7 @@ local topBar = new("Frame", {
     BorderSizePixel = 0,
 }, win)
 corner(topBar, 12)
-local topGrad = gradient(topBar, Color3.fromRGB(98, 80, 24), THEME.Bg, 0)
+local topGrad = gradient(topBar, Color3.fromRGB(80, 58, 145), THEME.Bg, 0)
 new("Frame", {
     Size = UDim2.new(1, 0, 0, 14),
     Position = UDim2.new(0, 0, 1, -14),
@@ -440,7 +440,7 @@ local btnMin = new("TextButton", {
     BorderSizePixel = 0,
     AutoButtonColor = true,
 }, topBar)
-corner(btnMin, 7)
+corner(btnMin, 8)
 
 local btnClose = new("TextButton", {
     Size = UDim2.new(0, 28, 0, 24),
@@ -453,7 +453,7 @@ local btnClose = new("TextButton", {
     BorderSizePixel = 0,
     AutoButtonColor = true,
 }, topBar)
-corner(btnClose, 7)
+corner(btnClose, 8)
 
 local statusCard = new("Frame", {
     Size = UDim2.new(1, -374, 1, -12),
@@ -462,7 +462,7 @@ local statusCard = new("Frame", {
     BorderSizePixel = 0,
     ClipsDescendants = true,
 }, topBar)
-corner(statusCard, 7)
+corner(statusCard, 8)
 stroke(statusCard, THEME.Accent, 0.2, 1.4)
 local statusDot = new("Frame", {
     Size = UDim2.fromOffset(8, 8),
@@ -493,7 +493,7 @@ local tabRow = new("Frame", {
     BackgroundColor3 = THEME.Bg,
     BorderSizePixel = 0,
 }, win)
-corner(tabRow, 9)
+corner(tabRow, 8)
 stroke(tabRow, THEME.Outline, 0.15, 1)
 
 new("Frame", {
@@ -541,7 +541,7 @@ local tabBtns = {}
 local function mkTabBtn(txt, xFrac, tabName)
     local b = new("TextButton", {
         Size = UDim2.new(0.3333, -5, 1, -8),
-        Position = UDim2.new(xFrac, xFrac == 0 and 2 or 3, 0, 4),
+        Position = UDim2.new(xFrac, 3, 0, 4),
         BackgroundTransparency = 1,
         Text = txt,
         TextColor3 = THEME.Dim,
@@ -552,7 +552,7 @@ local function mkTabBtn(txt, xFrac, tabName)
         ClipsDescendants = true,
         ZIndex = 2,
     }, tabRow)
-    corner(b, 7)
+    corner(b, 8)
     stroke(b, THEME.Outline, 0.25, 1)
     trackConn(b.MouseEnter:Connect(function()
         if b.TextColor3 == THEME.Dim then b.TextColor3 = THEME.Text end
@@ -2546,7 +2546,7 @@ local function drawBindLine(fromModel, toModel)
             Width1 = 0.15,
             FaceCamera = true,
             LightEmission = 1,
-            Color = ColorSequence.new(THEME.Accent, Color3.fromRGB(255, 120, 200)),
+            Color = ColorSequence.new(THEME.Accent, Color3.fromRGB(200, 150, 255)),
             Transparency = NumberSequence.new(0.1),
         }, pa)
         table.insert(bindLines, { a0, a1, beam })
@@ -3506,14 +3506,14 @@ local function mkSlider(txt, yPos, parent, minV, maxV, getF, setF)
     }
 end
 
-stripBtn("КОПИРОВАТЬ", 0, 2, 0.4, -4, function()
+stripBtn("КОПИРОВАТЬ", 0, 0, 0.3333, -6, function()
     if not selectedBuildPlayer or not Players:FindFirstChild(selectedBuildPlayer) then
         setStatus("Сначала выбери игрока в списке сверху!", THEME.Danger)
         return
     end
     copyBuild(selectedBuildPlayer)
 end)
-stripBtn("ОЧИСТИТЬ", 0.4, 2, 0.3, -3, function()
+stripBtn("ОЧИСТИТЬ", 0.3333, 2, 0.3333, -6, function()
     if State.building then return end
     State.stopBuild = false
     setStatus("Чищу зону...")
@@ -3522,7 +3522,7 @@ stripBtn("ОЧИСТИТЬ", 0.4, 2, 0.3, -3, function()
         setStatus("Удалено блоков: " .. n, THEME.Ok)
     end)
 end)
-stripBtn("СТОП", 0.7, 3, 0.3, -5, function()
+stripBtn("СТОП", 0.6666, 4, 0.3333, -6, function()
     State.stopBuild = true
     setStatus("Останавливаю...", THEME.Danger)
 end)
@@ -4023,7 +4023,7 @@ local saveNameBox = new("TextBox", {
     ClearTextOnFocus = false,
     TextXAlignment = Enum.TextXAlignment.Left,
 }, nameCard)
-corner(saveNameBox, 7)
+corner(saveNameBox, 8)
 local boxStroke = stroke(saveNameBox, THEME.Outline, 0.4, 1)
 new("UIPadding", {
     PaddingLeft = UDim.new(0, 9),
@@ -4050,7 +4050,7 @@ local savesSaveBtn = new("TextButton", {
     AutoButtonColor = true,
     ClipsDescendants = true,
 }, nameCard)
-corner(savesSaveBtn, 7)
+corner(savesSaveBtn, 8)
 trackConn(savesSaveBtn.MouseButton1Click:Connect(function()
     saveOwnBuild(saveNameBox.Text)
 end))
@@ -4217,4 +4217,4 @@ end)
 selectTab("analyze")
 win.Visible = true
 
-warn("[STUDIO] BABFT STUDIO v20 загружен " .. os.date("%H:%M:%S"))
+warn("[STUDIO] BABFT STUDIO v21 загружен " .. os.date("%H:%M:%S"))
