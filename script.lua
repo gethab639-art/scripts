@@ -4,7 +4,7 @@ if game.PlaceId ~= 537413528 then
 end
 
 pcall(function() if getgenv().BABFT_STUDIO_UNLOAD then getgenv().BABFT_STUDIO_UNLOAD() end end)
-warn("[STUDIO] стартую, версия v21...")
+warn("[STUDIO] стартую, версия v23...")
 
 local Players      = game:GetService("Players")
 local RunService   = game:GetService("RunService")
@@ -32,7 +32,7 @@ local State = {
     conns      = {},
     turboBatch = 60,
     gap        = 100,
-    maxBlocks  = 1500,
+    maxBlocks  = 3000,
     clearBatch = 40,
     propBatch  = 20,
     propWait   = 0.06,
@@ -823,6 +823,7 @@ cam.CameraType = Enum.CameraType.Scriptable
 
 local camDist = 25
 local yaw = 0
+local previewOn = true
 
 local function clearViewport()
     for _, ch in ipairs(worldModel:GetChildren()) do
@@ -953,6 +954,7 @@ local function renderBuild(folder, zoneObj, filterName)
     local sizeVec = maxV - minV
     local radius = math.max(sizeVec.Magnitude / 2, 2)
     camDist = radius / math.tan(math.rad(35)) * 1.1 + 2
+    if not previewOn then return sizeVec end
     local cloneMap = {}
     for _, m in ipairs(models) do
         local pp = m.PPart
@@ -1223,6 +1225,14 @@ rerenderCurrent = function()
     end
 end
 
+local function setPreview(on)
+    previewOn = on
+    viewport.Visible = on
+    if on then
+        pcall(function() rerenderCurrent() end)
+    end
+end
+
 refreshOptions = function()
     local names = {}
     OPT2REAL = {}
@@ -1410,6 +1420,18 @@ end
 local function readBuild(plrName)
     local folder = blocksFolderOf(plrName)
     if not folder then return nil end
+    -- ждём догрузку репликации (большие постройки приходят не сразу)
+    do
+        local t0 = os.clock()
+        local lastN = -1
+        local stable = 0
+        while os.clock() - t0 < 6 and stable < 2 do
+            local n = #folder:GetChildren()
+            if n == lastN then stable = stable + 1 else stable = 0; lastN = n end
+            State.lastAct = os.clock()
+            task.wait(0.35)
+        end
+    end
 
     local entries = {}
     local blockToId = {}
@@ -1838,7 +1860,7 @@ local function fixTwoPartAnchors(entries)
         if b and TWO_PART[entry.name] and b:FindFirstChild("PPart") then
             local pp = b.PPart
             if pp.Anchored ~= entry.anchored then
-                setStatus("Якоря верёвок: " .. entry.name)
+                setStatus("Якорю верёвок: " .. entry.name)
                 pcall(function()
                     prf:InvokeServer("Anchored", { b }, tostring(entry.anchored))
                 end)
@@ -3236,7 +3258,7 @@ local function runBuildPipeline(entries, myZone, theirZone)
     end
 
     if not State.stopBuild then
-        setStatus("Якоря верёвок...")
+        setStatus("Якорю верёвок...")
         pcall(fixTwoPartAnchors, entries)
     end
 
@@ -3506,14 +3528,14 @@ local function mkSlider(txt, yPos, parent, minV, maxV, getF, setF)
     }
 end
 
-stripBtn("КОПИРОВАТЬ", 0, 0, 0.3333, -6, function()
+stripBtn("КОПИРОВАТЬ", 0, 0, 0.25, -6, function()
     if not selectedBuildPlayer or not Players:FindFirstChild(selectedBuildPlayer) then
         setStatus("Сначала выбери игрока в списке сверху!", THEME.Danger)
         return
     end
     copyBuild(selectedBuildPlayer)
 end)
-stripBtn("ОЧИСТИТЬ", 0.3333, 2, 0.3333, -6, function()
+stripBtn("ОЧИСТИТЬ", 0.25, 2, 0.25, -6, function()
     if State.building then return end
     State.stopBuild = false
     setStatus("Чищу зону...")
@@ -3522,9 +3544,17 @@ stripBtn("ОЧИСТИТЬ", 0.3333, 2, 0.3333, -6, function()
         setStatus("Удалено блоков: " .. n, THEME.Ok)
     end)
 end)
-stripBtn("СТОП", 0.6666, 4, 0.3333, -6, function()
+stripBtn("СТОП", 0.5, 4, 0.25, -6, function()
     State.stopBuild = true
     setStatus("Останавливаю...", THEME.Danger)
+end)
+
+local previewBtn
+previewBtn = stripBtn("3D: ВКЛ", 0.75, 6, 0.25, -6, function()
+    setPreview(not previewOn)
+    previewBtn.Text = previewOn and "3D: ВКЛ" or "3D: ВЫКЛ"
+    previewBtn.BackgroundColor3 = previewOn and THEME.Accent or THEME.Panel
+    previewBtn.TextColor3 = previewOn and THEME.Bg or THEME.Dim
 end)
 
 local setCol = new("ScrollingFrame", {
@@ -3645,7 +3675,7 @@ table.insert(modeSliders, mkSlider("Пачка ставки (турбо)", ySl +
 table.insert(modeSliders, mkSlider("Лимит паузы (GAP)", ySl + 80, setCol, 20, 300,
     function() return State.gap end,
     function(v) State.gap = math.floor(v + 0.5) end))
-table.insert(modeSliders, mkSlider("Макс блоков за копию", ySl + 120, setCol, 100, 3000,
+table.insert(modeSliders, mkSlider("Макс блоков за копию", ySl + 120, setCol, 100, 9999,
     function() return State.maxBlocks end,
     function(v) State.maxBlocks = math.floor(v + 0.5) end))
 table.insert(modeSliders, mkSlider("Пачка очистки зоны", ySl + 160, setCol, 10, 80,
@@ -3657,7 +3687,7 @@ table.insert(modeSliders, mkSlider("Пауза покраски", ySl + 200, set
 table.insert(modeSliders, mkSlider("Пачка покраски", ySl + 240, setCol, 5, 100,
     function() return State.paintBatch end,
     function(v) State.paintBatch = math.floor(v + 0.5) end))
-mkSlider("Пауза отвёртки", ySl + 280, setCol, 0.02, 0.3,
+mkSlider("Паза отвёртки", ySl + 280, setCol, 0.02, 0.3,
     function() return State.propWait end,
     function(v) State.propWait = v end)
 mkSlider("Пачка отвёртки", ySl + 320, setCol, 5, 50,
@@ -4217,4 +4247,4 @@ end)
 selectTab("analyze")
 win.Visible = true
 
-warn("[STUDIO] BABFT STUDIO v21 загружен " .. os.date("%H:%M:%S"))
+warn("[STUDIO] BABFT STUDIO v23 загружен " .. os.date("%H:%M:%S"))
