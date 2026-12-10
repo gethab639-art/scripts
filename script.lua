@@ -4,7 +4,7 @@ if game.PlaceId ~= 537413528 then
 end
 
 pcall(function() if getgenv().BABFT_STUDIO_UNLOAD then getgenv().BABFT_STUDIO_UNLOAD() end end)
-warn("[STUDIO] стартую, версия v23...")
+warn("[STUDIO] стартую, версия v24...")
 
 local Players      = game:GetService("Players")
 local RunService   = game:GetService("RunService")
@@ -823,7 +823,6 @@ cam.CameraType = Enum.CameraType.Scriptable
 
 local camDist = 25
 local yaw = 0
-local previewOn = true
 
 local function clearViewport()
     for _, ch in ipairs(worldModel:GetChildren()) do
@@ -954,7 +953,6 @@ local function renderBuild(folder, zoneObj, filterName)
     local sizeVec = maxV - minV
     local radius = math.max(sizeVec.Magnitude / 2, 2)
     camDist = radius / math.tan(math.rad(35)) * 1.1 + 2
-    if not previewOn then return sizeVec end
     local cloneMap = {}
     for _, m in ipairs(models) do
         local pp = m.PPart
@@ -1111,7 +1109,7 @@ local function fillTypeList(counts, colors)
             TextTruncate = Enum.TextTruncate.AtEnd,
         }, rowF)
         new("TextLabel", {
-            Size = UDim2.fromOffset(38, 18),
+            Size = UDim2.new(0, 38, 0, 18),
             Position = UDim2.new(1, -40, 0, 0),
             BackgroundTransparency = 1,
             Text = pct .. "%",
@@ -1222,14 +1220,6 @@ end
 rerenderCurrent = function()
     if curFolder and curAnalyzed then
         renderBuild(curFolder, zoneObjOf(curAnalyzed), typeFilter)
-    end
-end
-
-local function setPreview(on)
-    previewOn = on
-    viewport.Visible = on
-    if on then
-        pcall(function() rerenderCurrent() end)
     end
 end
 
@@ -1860,7 +1850,7 @@ local function fixTwoPartAnchors(entries)
         if b and TWO_PART[entry.name] and b:FindFirstChild("PPart") then
             local pp = b.PPart
             if pp.Anchored ~= entry.anchored then
-                setStatus("Якорю верёвок: " .. entry.name)
+                setStatus("Якоря верёвок: " .. entry.name)
                 pcall(function()
                     prf:InvokeServer("Anchored", { b }, tostring(entry.anchored))
                 end)
@@ -3258,7 +3248,7 @@ local function runBuildPipeline(entries, myZone, theirZone)
     end
 
     if not State.stopBuild then
-        setStatus("Якорю верёвок...")
+        setStatus("Якоря верёвок...")
         pcall(fixTwoPartAnchors, entries)
     end
 
@@ -3528,14 +3518,14 @@ local function mkSlider(txt, yPos, parent, minV, maxV, getF, setF)
     }
 end
 
-stripBtn("КОПИРОВАТЬ", 0, 0, 0.25, -6, function()
+stripBtn("КОПИРОВАТЬ", 0, 0, 0.3333, -6, function()
     if not selectedBuildPlayer or not Players:FindFirstChild(selectedBuildPlayer) then
         setStatus("Сначала выбери игрока в списке сверху!", THEME.Danger)
         return
     end
     copyBuild(selectedBuildPlayer)
 end)
-stripBtn("ОЧИСТИТЬ", 0.25, 2, 0.25, -6, function()
+stripBtn("ОЧИСТИТЬ", 0.3333, 2, 0.3333, -6, function()
     if State.building then return end
     State.stopBuild = false
     setStatus("Чищу зону...")
@@ -3544,17 +3534,9 @@ stripBtn("ОЧИСТИТЬ", 0.25, 2, 0.25, -6, function()
         setStatus("Удалено блоков: " .. n, THEME.Ok)
     end)
 end)
-stripBtn("СТОП", 0.5, 4, 0.25, -6, function()
+stripBtn("СТОП", 0.6666, 4, 0.3333, -6, function()
     State.stopBuild = true
     setStatus("Останавливаю...", THEME.Danger)
-end)
-
-local previewBtn
-previewBtn = stripBtn("3D: ВКЛ", 0.75, 6, 0.25, -6, function()
-    setPreview(not previewOn)
-    previewBtn.Text = previewOn and "3D: ВКЛ" or "3D: ВЫКЛ"
-    previewBtn.BackgroundColor3 = previewOn and THEME.Accent or THEME.Panel
-    previewBtn.TextColor3 = previewOn and THEME.Bg or THEME.Dim
 end)
 
 local setCol = new("ScrollingFrame", {
@@ -3687,7 +3669,7 @@ table.insert(modeSliders, mkSlider("Пауза покраски", ySl + 200, set
 table.insert(modeSliders, mkSlider("Пачка покраски", ySl + 240, setCol, 5, 100,
     function() return State.paintBatch end,
     function(v) State.paintBatch = math.floor(v + 0.5) end))
-mkSlider("Паза отвёртки", ySl + 280, setCol, 0.02, 0.3,
+mkSlider("Пауза отвёртки", ySl + 280, setCol, 0.02, 0.3,
     function() return State.propWait end,
     function(v) State.propWait = v end)
 mkSlider("Пачка отвёртки", ySl + 320, setCol, 5, 50,
@@ -4247,4 +4229,4 @@ end)
 selectTab("analyze")
 win.Visible = true
 
-warn("[STUDIO] BABFT STUDIO v23 загружен " .. os.date("%H:%M:%S"))
+warn("[STUDIO] BABFT STUDIO v24 загружен " .. os.date("%H:%M:%S"))
